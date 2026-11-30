@@ -1,0 +1,59 @@
+<section class="chapter" id="desconexiones">
+  <p class="kicker">Clase 06 · Master Client, Ownership y Disconnect · REC</p>
+  <h2 data-short="Autoridad y desconexiones">Autoridad, ownership y desconexiones</h2>
+  <div class="chips"><a class="chip" href="#mapa" data-sys="REC-01">REC-01</a><a class="chip" href="#mapa" data-sys="REC-02">REC-02</a><a class="chip" href="#mapa" data-sys="REC-03">REC-03</a><a class="chip" href="#mapa" data-sys="REC-04">REC-04</a></div>
+  <p class="lead">La pregunta de la clase era: si se va un jugador o se va el Master, ¿qué se pierde? En Driftpaint la respuesta es casi nada, porque decidimos desde el principio dónde vive cada dato.</p>
+
+  <h3>Quién tiene la última palabra</h3>
+  <div class="box teoria"><div class="t">En la materia · JenR-MasterClient-Ownership</div><p>El <b>Creator</b> crea la PhotonView y no cambia. El <b>Owner</b> define el Controller por defecto. El <b>Controller</b> tiene la autoridad (es lo que consulta <code>IsMine</code>). Los Room Objects no tienen Owner y los controla el Master. El ownership puede ser <b>Fixed</b>, <b>Request</b> o <b>Takeover</b>.</p></div>
+  <div class="tablewrap"><table>
+    <thead><tr><th>Elemento</th><th>Autoridad</th><th>Tipo de objeto</th><th>Ownership</th></tr></thead>
+    <tbody>
+      <tr><td>Auto</td><td>Su dueño</td><td>Objeto del jugador (<code>PhotonNetwork.Instantiate</code>)</td><td>Fixed: Creator = Owner = Controller</td></tr>
+      <tr><td>Barril soltado</td><td>Master</td><td>Room Object (<code>InstantiateRoomObject</code>)</td><td>Sin Owner: lo controla el Master</td></tr>
+      <tr><td>Grilla, impactos, pickups, aros, reloj, puntaje</td><td>Master</td><td>No son objetos: estado en la sala o eventos</td><td>No aplica</td></tr>
+      <tr><td>Nickname, auto elegido, Listo</td><td>Cada jugador</td><td>Player Properties</td><td>No aplica</td></tr>
+    </tbody>
+  </table></div>
+  <div class="box decision"><div class="t">Decisión · Fixed y sin transferencias</div><p>No usamos Request ni Takeover. Ningún objeto necesita cambiar de dueño durante la partida: el auto siempre es de quien lo maneja, y lo compartido (barriles) es de la sala desde que se crea. Menos transferencias, menos casos en los que dos clientes creen ser dueños del mismo objeto.</p></div>
+
+  <h3>Un jugador se corta (soft disconnect)</h3>
+  <div class="box teoria"><div class="t">En la materia · Soft y hard disconnect</div><p>Con <code>PlayerTtl</code> distinto de 0, quien se desconecta queda <b>inactivo</b> en la sala. Si vuelve con <code>ReconnectAndRejoin</code> o <code>RejoinRoom</code> recupera su UserID, su ActorNumber, sus propiedades y el ownership de sus objetos. Si no vuelve, o sale del todo, es un hard disconnect.</p></div>
+  <ol class="steps">
+    <li><b>La sala le guarda el lugar 30 s</b> (<code>PlayerTtl = 30000</code>). Conserva equipo, puntaje, barriles y auto. Su auto queda como un fantasma sin colisión (<code>CarGhostVisual</code>) y su pintura sigue en el mapa.</li>
+    <li><b>El juego intenta volver solo:</b> <code>NetworkManager</code> pasa a estado Reconnecting y llama a <code>ReconnectAndRejoin</code> cada 2 s. La escena no se descarga y el reloj sigue con la hora del servidor guardada. El HUD muestra SIN CONEXIÓN con los segundos que quedan.</li>
+    <li><b>Al volver</b> es el mismo actor: el evento <code>Rejoined</code> hace que <code>PaintSystem</code> pida un PaintSnapshot (se perdió los PaintDelta de ese rato) y los demás ven un aviso de reconexión.</li>
+    <li><b>Si pasan los 30 s</b>, Photon lo saca de la sala, el Master borra sus objetos y los demás reciben el aviso “no volvió a tiempo”. Su pintura queda.</li>
+  </ol>
+  <div class="box mejora"><div class="t">Mejora propia · volver desde el menú</div><p>Si el jugador salió de la partida (o cerró el juego) dentro de los 30 s, puede volver con VOLVER A LA PARTIDA desde el Main Menu o RECONECTARSE desde la lista de salas. La reserva (sala, partida, vencimiento y pose del auto) se guarda en el archivo local, así sobrevive incluso a cerrar el juego. Si la sala ya arrancó otra partida (otro <code>matchId</code>), la vuelta se rechaza.</p></div>
+
+  <h3>Se va el Master</h3>
+  <div class="box teoria"><div class="t">En la materia · JenR-MasterClient</div><p>Photon elige un nuevo Master (el de ActorID más bajo), pero <b>no migra nada</b>: ni información, ni propiedades, ni eventos. Lo importante debería estar replicado en todos, y las Custom Room Properties son lo más confiable para sobrevivir al cambio.</p></div>
+  <p>Seguimos esa recomendación al pie de la letra. Cuando llega <code>OnMasterClientSwitched</code>, el nuevo Master ya tiene todo:</p>
+  <div class="tablewrap"><table>
+    <thead><tr><th>Qué necesita el nuevo Master</th><th>Dónde lo encuentra</th></tr></thead>
+    <tbody>
+      <tr><td>La grilla oficial, sus dueños y los contadores</td><td>Su propia grilla confirmada, que llevó al día con los PaintDelta (o el PaintSnapshot si entró tarde)</td></tr>
+      <tr><td>Fase, reloj, ronda, puntaje, ganador</td><td>Room Properties (<code>state</code>, <code>startTime</code>, <code>duration</code>, <code>round</code>, <code>scoreA</code>, <code>scoreB</code>, <code>winner</code>)</td></tr>
+      <tr><td>Estado de los aros y cargas por equipo</td><td>Room Properties <code>rings</code> y <code>roundTeams</code></td></tr>
+      <tr><td>Inventarios y puntajes por jugador</td><td>Player Properties <code>brl</code> y <code>pts</code></td></tr>
+      <tr><td>Barriles en el mapa</td><td>Room Objects: pasan solos al nuevo Master</td></tr>
+      <tr><td>La configuración de Live Ops</td><td>Room Property <code>cfg</code></td></tr>
+    </tbody>
+  </table></div>
+  <p>Cada sistema pregunta <code>IsAuthority</code> en cada frame, así que el nuevo Master empieza a pintar, detectar impactos y publicar en el frame siguiente. <code>OnMasterSwitched</code> solo olvida qué puntajes había publicado (para republicar todo), revisa el balance de equipos y avisa a todos.</p>
+  <div class="diagram"><svg viewBox="0 0 860 220" role="img" aria-label="Árbol de decisión ante una desconexión">
+    <defs><marker id="a4" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto"><path class="d-ar" d="M0 0 L10 5 L0 10z"/></marker></defs>
+    <rect class="d-box m" x="330" y="10" width="200" height="44" rx="22"/><text class="d-t b" x="430" y="37" text-anchor="middle">¿Quién se desconecta?</text>
+    <rect class="d-box a" x="40" y="90" width="230" height="50" rx="10"/><text class="d-t b" x="155" y="112" text-anchor="middle">Un jugador</text><text class="d-t s" x="155" y="129" text-anchor="middle">inactivo, PlayerTtl 30 s</text>
+    <rect class="d-box y" x="315" y="90" width="230" height="50" rx="10"/><text class="d-t b" x="430" y="112" text-anchor="middle">El Master</text><text class="d-t s" x="430" y="129" text-anchor="middle">Photon elige otro</text>
+    <rect class="d-box b" x="590" y="90" width="230" height="50" rx="10"/><text class="d-t b" x="705" y="112" text-anchor="middle">Todo un equipo</text><text class="d-t s" x="705" y="129" text-anchor="middle">espera el PlayerTtl</text>
+    <rect class="d-box" x="40" y="160" width="230" height="50" rx="10"/><text class="d-t s" x="155" y="182" text-anchor="middle">vuelve: PaintSnapshot</text><text class="d-t s" x="155" y="198" text-anchor="middle">no vuelve: se borran sus objetos</text>
+    <rect class="d-box" x="315" y="160" width="230" height="50" rx="10"/><text class="d-t s" x="430" y="182" text-anchor="middle">sigue con su grilla confirmada</text><text class="d-t s" x="430" y="198" text-anchor="middle">y las propiedades de la sala</text>
+    <rect class="d-box" x="590" y="160" width="230" height="50" rx="10"/><text class="d-t s" x="705" y="182" text-anchor="middle">si nadie vuelve,</text><text class="d-t s" x="705" y="198" text-anchor="middle">gana el otro equipo</text>
+    <path class="d-l" d="M380 54 L155 86" marker-end="url(#a4)"/><path class="d-l" d="M430 54 V86" marker-end="url(#a4)"/><path class="d-l" d="M480 54 L705 86" marker-end="url(#a4)"/>
+    <path class="d-l" d="M155 140 V156" marker-end="url(#a4)"/><path class="d-l" d="M430 140 V156" marker-end="url(#a4)"/><path class="d-l" d="M705 140 V156" marker-end="url(#a4)"/>
+  </svg></div>
+  <div class="box ojo"><div class="t">Ojo · lo que sí se pierde</div><p>El historial de cooldown de disparos lo lleva el Master en memoria y no se transfiere: el nuevo Master arranca sin él (en el peor caso acepta un disparo antes de tiempo, una sola vez). También se pierden las celdas del último lote que el Master anterior no llegó a mandar (menos de 100 ms). Durante el cambio, que Photon puede tardar hasta 10 s en detectar, los pedidos al Master (barriles, pickups) quedan sin respuesta.</p></div>
+  <div class="box recordar"><div class="t">Para recordar</div><p>Todo lo que importa está replicado en todos los clientes o guardado en la sala, así que el Master se puede ir en cualquier momento. PlayerTtl 30 s más CleanupCacheOnLeave en false dan la reconexión; el PaintSnapshot pone al día el piso.</p></div>
+</section>

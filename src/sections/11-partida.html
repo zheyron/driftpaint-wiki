@@ -1,0 +1,65 @@
+<section class="chapter" id="partida">
+  <p class="kicker">PAR · PTS · AVI · Loop de juego</p>
+  <h2 data-short="Reloj, partida y puntaje">Reloj, estados de la partida, puntaje y avisos</h2>
+  <div class="chips"><a class="chip" href="#mapa" data-sys="PAR-01">PAR-01</a><a class="chip" href="#mapa" data-sys="PAR-02">PAR-02</a><a class="chip" href="#mapa" data-sys="PAR-03">PAR-03</a><a class="chip" href="#mapa" data-sys="PAR-04">PAR-04</a><a class="chip" href="#mapa" data-sys="PTS-01">PTS-01</a><a class="chip" href="#mapa" data-sys="PTS-02">PTS-02</a><a class="chip" href="#mapa" data-sys="PTS-03">PTS-03</a><a class="chip" href="#mapa" data-sys="AVI-01">AVI-01</a><a class="chip" href="#mapa" data-sys="AVI-02">AVI-02</a></div>
+  <p class="lead">El loop completo (lobby, cuenta regresiva, juego, desempate, resultados y revancha) vive en propiedades de la sala. Todos ven el mismo reloj sin que el Master mande un mensaje por segundo.</p>
+
+  <h3>Las fases</h3>
+  <div class="diagram"><svg viewBox="0 0 900 250" role="img" aria-label="Máquina de estados de la partida">
+    <defs><marker id="a3" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto"><path class="d-ar" d="M0 0 L10 5 L0 10z"/></marker></defs>
+    <rect class="d-box" x="20" y="90" width="120" height="56" rx="28"/><text class="d-t b" x="80" y="123" text-anchor="middle">Lobby</text>
+    <rect class="d-box y" x="200" y="90" width="140" height="56" rx="28"/><text class="d-t b" x="270" y="116" text-anchor="middle">Countdown</text><text class="d-t s" x="270" y="133" text-anchor="middle">carga + 3, 2, 1</text>
+    <rect class="d-box a" x="400" y="90" width="130" height="56" rx="28"/><text class="d-t b" x="465" y="123" text-anchor="middle">Playing</text>
+    <rect class="d-box b" x="400" y="186" width="130" height="50" rx="25"/><text class="d-t b" x="465" y="216" text-anchor="middle">Tiebreak 1 min</text>
+    <rect class="d-box m" x="600" y="90" width="130" height="56" rx="28"/><text class="d-t b" x="665" y="123" text-anchor="middle">Results</text>
+    <rect class="d-box" x="780" y="90" width="100" height="56" rx="28"/><text class="d-t b" x="830" y="123" text-anchor="middle">Menú</text>
+    <path class="d-l" d="M140 118 H196" marker-end="url(#a3)"/><text class="d-t s" x="146" y="108">host inicia</text>
+    <path class="d-l" d="M340 118 H396" marker-end="url(#a3)"/><text class="d-t s" x="330" y="80">Time ≥ startTime</text>
+    <path class="d-l" d="M530 118 H596" marker-end="url(#a3)"/><text class="d-t s" x="534" y="108">hay ganador</text>
+    <path class="d-l" d="M465 146 V182" marker-end="url(#a3)"/><text class="d-t s" x="472" y="168">empate exacto</text>
+    <path class="d-l" d="M530 210 Q600 205 640 150" marker-end="url(#a3)"/>
+    <path class="d-l" d="M665 90 Q500 20 80 86" marker-end="url(#a3)"/><text class="d-t s" x="330" y="40">Revancha (vuelve al lobby)</text>
+    <path class="d-l" d="M730 118 H776" marker-end="url(#a3)"/><text class="d-t s" x="732" y="108">salir o 30 s</text>
+  </svg></div>
+  <p>La fase vive en la Room Property <code>state</code> (un byte de <code>MatchPhase</code>), así la ve igual quien entra tarde, quien se reconecta o un Master nuevo. Solo el Master la cambia.</p>
+
+  <h3>Un reloj sin mensajes por segundo</h3>
+  <p>El Master publica tres valores: <code>startTime</code> (hora del servidor en que arranca la ronda), <code>duration</code> y <code>round</code>. Cada cliente calcula todo lo demás con el reloj del servidor:</p>
+  <pre data-file="Assets/Scripts/Gameplay/Match/MatchController.cs" data-start="89" data-nolines>
+        public double Now =&gt; _online ? _mediator.ServerTime : Time.timeAsDouble;
+        public double StartTime =&gt; _online ? _mediator.MatchStartTime : _offlineStartTime;
+        // ...
+        public float CountdownRemaining =&gt; Mathf.Max(0f, (float)(StartTime - Now));
+        public float TimeSinceStart =&gt; (float)(Now - StartTime);
+        public float TimeRemaining =&gt; Mathf.Clamp(DurationSeconds - TimeSinceStart, 0f, DurationSeconds);
+        public bool AllowsDriving =&gt; !_closing &amp;&amp; _phase.IsRound() &amp;&amp; Now &gt;= StartTime &amp;&amp; !TimeUp;</pre>
+  <p>Además, cada cliente pasa de Countdown a Playing solo cuando su reloj alcanza <code>startTime</code>, sin esperar a que el Master publique el cambio. Así todos sueltan el auto en el mismo instante.</p>
+
+  <h3>Evento sincronizado: la largada</h3>
+  <div class="box teoria"><div class="t">En la materia · JenR-Sync2 · Carrera</div><p>Para que todos larguen al mismo instante no se manda “¡ya!”: se manda <b>cuándo</b> va a empezar (“la carrera empieza a las 19:02:050”) y cada cliente arranca a esa hora. Hay que contemplar que la hora recibida ya haya pasado.</p></div>
+  <p>Es exactamente lo que hacemos con <code>startTime</code>: el Master lo publica con margen, después de que todos cargaron, y cada cliente muestra 3, 2, 1 contra el reloj del servidor. Si la hora ya pasó (alguien que terminó de cargar tarde), entra a la partida en curso. Los pitidos y la voz de la largada los toca cada cliente con su propio reloj, en su idioma, sin mensajes extra.</p>
+  <div class="lab" data-lab="clock"><header><span class="tag">LAB 9</span><h4>“¡Ya!” contra “arrancá a las T”</h4></header><div class="body">
+    <p class="goal">Tres jugadores con distinta latencia. Compará cuándo arranca cada uno si el Master manda un mensaje de largada o si publica la hora de largada.</p>
+    <div class="ask"><b>Probá</b>Con el mensaje, la diferencia entre jugadores es igual a la diferencia de latencias. Con <code>startTime</code> es cero, porque todos comparan contra el mismo reloj.</div>
+  </div></div>
+
+  <h3>Cierre, desempate, revancha y abandono</h3>
+  <ul>
+    <li><b>Cierre:</b> al agotarse el tiempo, el Master pinta el último tramo de cada auto, manda el PaintDelta pendiente, publica los puntajes finales y después, en una sola actualización, <code>scoreA</code>, <code>scoreB</code>, <code>winner</code> y <code>state = Results</code>. Photon entrega en orden lo que manda un mismo cliente, así que todos tienen el puntaje final antes de ver la pantalla de resultados.</li>
+    <li><b>Desempate:</b> si las celdas son exactamente iguales, <code>state = Tiebreak</code>, un <code>startTime</code> nuevo 3 s después y <code>round + 1</code>, sobre la misma grilla.</li>
+    <li><b>Revancha:</b> vuelve al lobby de la misma sala. Hay que volver a marcar Listo, porque el token <code>readyFor</code> cambió.</li>
+    <li><b>Abandono</b> <a class="chip" href="#mapa" data-sys="PAR-04">PAR-04</a>: si un equipo se queda sin nadie en la sala (ni siquiera inactivo), gana el otro. Los inactivos cuentan hasta que vence el PlayerTtl, así un corte breve no regala la partida.</li>
+  </ul>
+
+  <h3>Puntaje</h3>
+  <p>El porcentaje de cada equipo es <code>celdas del equipo / (celdas A + celdas B)</code>. El ganador se decide por cantidad de celdas, no por el número redondeado. Cada jugador suma <b>celdas en pie + robos</b> (más el crédito de los aros).</p>
+  <ul>
+    <li><b>Contar</b> <a class="chip" href="#mapa" data-sys="PTS-01">PTS-01</a>: sale de los contadores de <code>PaintGrid</code>, que se actualizan con cada celda (ver <a href="#pintura">Pintura</a>). El Master los lleva al pintar; los demás los repiten al aplicar cada PaintDelta. Lo predicho no cuenta.</li>
+    <li><b>Publicar</b> <a class="chip" href="#mapa" data-sys="PTS-02">PTS-02</a>: cada 1 s, y solo si cambió, el Master publica <code>scoreA</code> y <code>scoreB</code> (Room) y <code>pts = [puntaje, celdas en pie]</code> de cada jugador (Player). Con eso se arma la tabla de Tab.</li>
+    <li><b>Validar:</b> ningún cliente informa cuánto pintó. Todo sale de la grilla que rasteriza el Master con las posiciones sincronizadas, así que un cliente modificado no puede inflar su puntaje.</li>
+  </ul>
+
+  <h3>Avisos de partida</h3>
+  <p>Arriba a la derecha aparecen avisos de red (conectado, se desconectó, no volvió a tiempo, nuevo host, volviste) y de partida (nuevo MVP, cambio de líder, último minuto). Los de red salen de los callbacks de Photon. Los de partida los arma cada cliente comparando las propiedades que publica el Master: como todos leen los mismos valores, todos ven el mismo aviso sin mensajes extra. Se muestran como máximo 5, y los de partida con 5 s de separación.</p>
+  <div class="box recordar"><div class="t">Para recordar</div><p>La fase y el reloj están en la sala. Se publica una hora (<code>startTime</code>) y cada cliente calcula. El cierre se publica en una sola actualización, después de los puntajes, y Photon respeta el orden de un mismo emisor.</p></div>
+</section>

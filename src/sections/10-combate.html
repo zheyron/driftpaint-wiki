@@ -1,0 +1,114 @@
+<section class="chapter" id="combate">
+  <p class="kicker">DIS · BAR · ARO · Interacción entre jugadores</p>
+  <h2 data-short="Combate y recursos">Disparos, barriles, pickups y aros</h2>
+  <div class="chips"><a class="chip" href="#mapa" data-sys="DIS-01">DIS-01</a><a class="chip" href="#mapa" data-sys="DIS-02">DIS-02</a><a class="chip" href="#mapa" data-sys="DIS-03">DIS-03</a><a class="chip" href="#mapa" data-sys="BAR-02">BAR-02</a><a class="chip" href="#mapa" data-sys="BAR-03">BAR-03</a><a class="chip" href="#mapa" data-sys="BAR-04">BAR-04</a><a class="chip" href="#mapa" data-sys="ARO-01">ARO-01</a><a class="chip" href="#mapa" data-sys="ARO-02">ARO-02</a></div>
+  <p class="lead">Son las interacciones directas entre jugadores. Todas siguen la misma regla: el que actúa pide o anuncia, y el resultado lo decide el Master.</p>
+
+  <h3>El disparo: un mensaje y una fórmula</h3>
+  <p>El jugador dispara hacia adelante. El proyectil sale 1,2 m arriba y 2,4 m adelante del auto, con la velocidad del auto más 32 m/s hacia adelante y 7 m/s hacia arriba, y cae con una gravedad de 22 m/s². Cooldown: 5 s.</p>
+  <pre data-file="Assets/Scripts/Gameplay/Combat/WeaponSystem.cs" data-start="122" data-fn="HandleLocalInput">
+        void HandleLocalInput()
+        {
+            if (!MatchCars.TryGetLocal(_mediator, out MatchCar local)) return;
+            // Se consume siempre, para que un clic durante el cooldown no quede guardado.
+            if (!local.Car.AbilityInput.ConsumeFire()) return;
+            if (!_match.AllowsDriving || CooldownRemaining &gt; 0f) return;
+
+            Transform body = local.Car.transform;
+            Vector3 forward = body.forward;
+            forward.y = 0f;
+            forward = forward.sqrMagnitude &gt; 0.0001f ? forward.normalized : Vector3.forward;
+
+            Vector3 origin = local.Position + Vector3.up * _muzzleHeight + forward * _muzzleForward;
+            Vector3 velocity = _settings.Velocity(forward, local.Car.Velocity);
+
+            _localLastFire = Clock;
+            _mediator.RequestFire(_nextShotId++, origin, velocity);
+        }</pre>
+  <p>El proyectil no es un objeto de red: no tiene PhotonView y no se crea con <code>PhotonNetwork.Instantiate</code>. Viaja un solo evento, <code>FireRequest</code>, con cuatro datos: <code>shotId</code>, origen, velocidad inicial y <code>fireTime</code> (la hora del servidor al disparar). Con eso, cada cliente simula el mismo vuelo con la misma fórmula:</p>
+  <p style="text-align:center;font:600 16px var(--font-mono)">posición(t) = origen + velocidad · t − ½ · g · t²</p>
+
+  <h3>Lag compensation del proyectil: adelantarlo según fireTime</h3>
+  <div class="box teoria"><div class="t">En la materia · JenR-Red-Lag y JenR-Sync2</div><p><code>PhotonNetwork.Time − info.SentServerTime</code> da la latencia de un mensaje. Con el reloj del servidor se puede decidir qué pasó primero o hacer que algo pase al mismo tiempo en todos los clientes.</p></div>
+  <pre data-file="Assets/Scripts/Gameplay/Combat/WeaponSystem.cs" data-start="193" data-fn="SimulateShots" data-nolines>
+                // Quien recibe el disparo tarde lo adelanta: el proyectil está donde estaría desde FireTime.
+                float t = Mathf.Max(0f, (float)(Clock - shot.Info.FireTime));
+                if (t &gt; _settings.Lifetime)
+                {
+                    _finished.Add(key);
+                    continue;
+                }
+
+                Vector3 position = _settings.Position(shot.Info.Origin, shot.Info.Velocity, t);
+                if (!shot.Landed)
+                {
+                    if (_match.IsAuthority &amp;&amp; !shot.Rejected)
+                    {
+                        if (TryResolveHit(shot, shot.Last, position))
+                        {
+                            _finished.Add(key);
+                            continue;
+                        }
+                    }
+                    else if (TryHitScenery(shot.Last, position, out _))
+                    {
+                        // Se oculta al tocar el piso; la explosión llega con el anuncio del Master.
+                        shot.Landed = true;
+                        DestroyView(shot);
+                    }
+                }</pre>
+  <p>El tiempo de vuelo no se cuenta desde que llegó el mensaje, sino desde <code>fireTime</code>. Si el evento tardó 150 ms, el cliente crea el proyectil ya 150 ms avanzado: en ese instante está en el mismo lugar que en la pantalla del tirador.</p>
+  <div class="lab" data-lab="shot"><header><span class="tag">LAB 7</span><h4>El mismo proyectil en dos pantallas</h4></header><div class="body">
+    <p class="goal">El punto cian es el proyectil en la pantalla del tirador; el naranja, en la de otro jugador que recibe el evento con latencia. Apagá el adelanto para ver la diferencia.</p>
+    <div class="ask"><b>Probá</b>Sin adelanto, el proyectil del otro jugador va siempre detrás, a una distancia igual a la latencia por la velocidad (a 32 m/s, 150 ms son casi 5 m). Con el adelanto, en cuanto aparece está en el mismo lugar.</div>
+  </div></div>
+  <div class="diagram" data-seq='{"p":["Tirador","Master","Auto impactado","Resto"],"c":["a","m","b",""],"m":[[0,0,"valida su cooldown y crea el proyectil"],[0,1,"FireRequest (shotId, origen, velocidad, fireTime)"],[0,3,"FireRequest"],["n",0,3,"cada uno simula el vuelo con t = ServerTime − fireTime"],[1,1,"revalida cooldown y detecta el impacto"],[1,0,"ProjectileImpact (posición, tipo, aturdido, frenados)","r"],[1,2,"ProjectileImpact","r"],[1,3,"ProjectileImpact","r"],[1,1,"pinta 5 x 5 m en la grilla oficial"],[2,2,"aplica stun o slow a su física"]]}' data-title="Secuencia de un disparo con impacto"></div>
+
+  <h3>El impacto lo decide el Master</h3>
+  <ul>
+    <li><b>Validación del cooldown:</b> el Master guarda el último <code>fireTime</code> de cada jugador y rechaza un disparo que llegue antes de los 5 s (con 0,25 s de margen por la red). Un disparo rechazado se ve volar, pero no pinta ni aturde.</li>
+    <li><b>Detección:</b> <code>TryResolveHit</code> mira el tramo que recorrió el proyectil desde el frame anterior. Primero el escenario (raycast), después cada auto rival: si el tramo pasa a menos de 1,6 m del auto, es impacto directo. Gana lo que esté antes en el tramo.</li>
+    <li><b>Efectos:</b> pinta 5 x 5 m con <code>PaintArea</code>, calcula los rivales dentro del cuadrado y manda <code>ProjectileImpact</code> con el aturdido y la lista de frenados.</li>
+    <li><b>Los demás</b> esconden su proyectil al tocar el piso y esperan el anuncio del Master para mostrar la explosión. Nunca muestran una explosión que el Master no confirmó.</li>
+  </ul>
+  <div class="box ojo"><div class="t">Ojo · lo que no hace</div><p>No hay rebobinado de los blancos (lag compensation del lado del servidor). El Master prueba el impacto contra los autos tal como él los ve, y a los ajenos los ve interpolados 100 ms en el pasado. Puede pasar que el tirador vea que le pegó y el Master decida que no, o al revés. Vale lo que anuncia el Master. La clase de Lag planteaba justo esta comparación (decide el cliente o decide el Master) en la actividad de la diana; elegimos que decida el Master porque es justo para los dos lados y no se puede trucar desde un cliente.</p></div>
+
+  <h3>Stun y slow: el efecto lo aplica el dueño</h3>
+  <p>El Master decide a quién le pegó, pero no toca la física de ese auto, porque es de su dueño. Al recibir el impacto, el dueño del auto aturdido aplica el stun (frena fuerte y no pinta 2 s) y los alcanzados por la zona aplican el slow (aceleración negativa 2 s). El Master, además, anota hasta cuándo está aturdido cada auto ajeno, para no pintar su rastro.</p>
+  <div class="box decision"><div class="t">Decisión</div><p>Separar <b>quién decide</b> (Master) de <b>quién ejecuta</b> (dueño) respeta las dos autoridades: el Master es árbitro de las reglas y el dueño es dueño de su física. Así no hace falta transferir ownership ni que el Master mueva un auto ajeno.</p></div>
+
+  <h3>Barriles: Room Objects</h3>
+  <div class="box teoria"><div class="t">En la materia · JenR-MasterClient-Ownership</div><p>Los <abbr data-g="roomobject">Room Objects</abbr> pertenecen a la sala, no a un actor. Se crean con <code>PhotonNetwork.InstantiateRoomObject</code> y los controla el Master. Siguen existiendo aunque se vaya el jugador que los originó.</p></div>
+  <ol class="steps">
+    <li><b>El jugador pide soltar un barril</b> con el evento 3 <code>DropBarrelRequest</code> (posición y dirección), con un mínimo de 0,35 s entre pedidos.</li>
+    <li><b>El Master revisa el inventario</b> (Player Property <code>brl</code>, de 0 a 4), lo descuenta y crea el barril como <b>Room Object</b> con datos de creación: dueño, equipo y hora.</li>
+    <li><b>Solo el Master detecta</b> si un rival lo pisa (después de 0,4 s de armado). Entonces pinta 8 x 8 m, manda el evento 4 <code>BarrelExplode</code> y destruye el barril.</li>
+    <li><b>A los 15 s</b> lo destruye solo. Los últimos 2 s titila, calculado por cada cliente con la hora de creación.</li>
+  </ol>
+  <div class="box decision"><div class="t">Decisión · por qué Room Object y no objeto del jugador</div><p>Si el barril fuera del jugador que lo soltó, al desconectarse ese jugador el barril desaparecería o quedaría sin dueño. Como Room Object sobrevive y, si se va el Master, pasa solo al nuevo Master sin código extra.</p></div>
+
+  <h3>Pickups: concurrencia sobre un recurso</h3>
+  <p>En el mapa hay puntos de recarga de barriles. Si dos autos llegan casi juntos, los dos creen que lo tocaron primero. Para que haya un solo ganador:</p>
+  <ol class="steps">
+    <li><b>Cada cliente</b> que toca el pickup manda el evento 5 <code>PickupRequest</code> con el ID del pickup.</li>
+    <li><b>El Master procesa los pedidos en el orden en que le llegan.</b> Al primero le suma un barril (si tiene lugar) y marca el pickup como usado con su hora de reaparición (20 s).</li>
+    <li><b>Responde con el evento 6 <code>PickupResult</code>:</b> el aceptado va a todos (así todos esconden el pickup), el rechazo va solo al que pidió.</li>
+    <li><b>Un rechazo deja el pedido en espera 1 s</b> para que el cliente no lo repita en cada frame.</li>
+  </ol>
+  <div class="lab" data-lab="pickup"><header><span class="tag">LAB 8</span><h4>Dos autos, un pickup</h4></header><div class="body">
+    <p class="goal">Elegí cuándo toca el pickup cada jugador y cuánto tarda su mensaje en llegar al Master.</p>
+    <div class="ask"><b>Probá</b>Hacé que A toque primero pero con más latencia: el barril es de B. El Master no puede saber quién lo tocó antes en su pantalla; decide por orden de llegada, que es un criterio único y verificable. Es el mismo problema del duelo de cowboys de la clase Sync2.</div>
+  </div></div>
+
+  <h3>Aros de pintura: estado en la sala</h3>
+  <figure><img src="assets/img/paso2.jpg" alt="Un auto cruzando un aro que pinta en círculo"><figcaption><b>Aro activado.</b> Gira y lanza pintura del equipo en un círculo de hasta 15 m.</figcaption></figure>
+  <ul>
+    <li><b>Cruces</b> <a class="chip" href="#mapa" data-sys="ARO-01">ARO-01</a>: el cliente no avisa nada. El Master detecta cada cruce con las posiciones sincronizadas, una vez por pasada. Un cruce rival le resta una carga al que va ganando (“tire la cuerda”).</li>
+    <li><b>Cargas necesarias:</b> salen de <code>roundTeams</code>, la cantidad de jugadores por equipo al empezar la ronda (2 en 1v1). No cambian si alguien se desconecta.</li>
+    <li><b>Estado</b> <a class="chip" href="#mapa" data-sys="ARO-02">ARO-02</a>: el Master publica el estado de todos los aros en la Room Property <code>rings</code> (JSON) solo cuando cambia algo. Para el giro guarda la hora del servidor en que empezó; cada cliente calcula la animación con su reloj.</li>
+    <li><b>Pintura</b> <a class="chip" href="#mapa" data-sys="ARO-03">ARO-03</a>: el Master pinta el radio activo con prioridad sobre todo; las celdas viajan en el PaintDelta de siempre.</li>
+    <li><b>Sonido</b> <a class="chip" href="#mapa" data-sys="ARO-04">ARO-04</a>: el evento 11 <code>RingCharge</code> solo dispara el sonido de la carga.</li>
+  </ul>
+  <div class="box ojo"><div class="t">Ojo · GDD contra código</div><p>El GDD pide que el cruce cuente solo en el aire. El ticket DP-130 lo cambió a cualquier cruce por el medio del aro, desde los dos lados. Esta wiki describe el código.</p></div>
+  <div class="box recordar"><div class="t">Para recordar</div><p>El disparo es un evento con hora, no un objeto: cada cliente lo adelanta con <code>ServerTime − fireTime</code>. El Master decide impactos, barriles y pickups (en orden de llegada); el dueño aplica el efecto a su auto. Los barriles son Room Objects para sobrevivir a desconexiones.</p></div>
+</section>

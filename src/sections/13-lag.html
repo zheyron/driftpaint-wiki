@@ -1,0 +1,60 @@
+<section class="chapter" id="lag">
+  <p class="kicker">LAG · Clase 07 Red y Lag</p>
+  <h2 data-short="Mala red y pruebas">Experiencia aceptable con mala red</h2>
+  <div class="chips"><a class="chip" href="#mapa" data-sys="LAG-01">LAG-01</a><a class="chip" href="#mapa" data-sys="LAG-02">LAG-02</a></div>
+  <p class="lead">El lag no es una métrica: es lo que siente el jugador cuando hay latencia, RTT alto, jitter o paquetes perdidos. No podemos borrar la latencia, pero sí ocultarla, predecirla y diseñar el juego para que la tolere. Este capítulo junta todas las técnicas en un solo lugar.</p>
+  <div class="box teoria"><div class="t">En la materia · JenR-Red-Lag</div><p><b>Latencia:</b> lo que tarda un paquete en ir. <b><abbr data-g="rtt">RTT</abbr>:</b> ida y vuelta (<code>PhotonNetwork.GetPing()</code>). <b>Jitter:</b> variación de la latencia. <b>Pérdida:</b> paquetes que no llegan. Frente a eso, el desarrollador puede ocultar el problema, predecirlo o diseñar una experiencia tolerante.</p></div>
+
+  <h3>Cada problema y su respuesta</h3>
+  <div class="tablewrap"><table>
+    <thead><tr><th>Problema</th><th>Qué vería el jugador</th><th>Qué hacemos</th><th>Dónde</th></tr></thead>
+    <tbody>
+      <tr><td>Latencia en el input propio</td><td>El auto responde tarde</td><td>El dueño simula su auto: cero input delay</td><td><a href="#autos">AUT-02</a></td></tr>
+      <tr><td>Latencia en la pintura propia</td><td>La pintura aparece detrás del auto</td><td>Predicción local en la grilla que se ve</td><td><a href="#pintura">PIN-02</a></td></tr>
+      <tr><td>Latencia de los autos ajenos</td><td>Autos que saltan de a tirones</td><td>Interpolación con buffer de 100 ms y curva de Hermite</td><td><a href="#autos">AUT-02</a></td></tr>
+      <tr><td>Jitter</td><td>Movimiento irregular</td><td>El buffer ordena por <code>SentServerTime</code>, no por hora de llegada; descarta lo que llega desordenado</td><td><a href="#autos">AUT-02</a></td></tr>
+      <tr><td>Paquetes perdidos (movimiento)</td><td>El auto se congela</td><td>No confiable (el próximo corrige) y extrapolación hasta 250 ms</td><td><a href="#autos">AUT-02</a></td></tr>
+      <tr><td>Paquetes perdidos (pintura, eventos)</td><td>Piso o puntaje distinto entre jugadores</td><td>Todo lo que pasa una vez va confiable</td><td><a href="#eventos">Eventos</a></td></tr>
+      <tr><td>Saltos de posición</td><td>Un auto cruza el mapa volando</td><td>Contador de teletransportes y distancia de 12 m: salto directo</td><td><a href="#autos">AUT-03</a></td></tr>
+      <tr><td>Pintura predicha distinta a la oficial</td><td>Celdas que cambian de color</td><td>Reconciliación: el PaintDelta pisa lo predicho; lo no confirmado vence a los 1,5 s</td><td><a href="#pintura">PIN-02</a></td></tr>
+      <tr><td>Disparo que llega tarde</td><td>El proyectil aparece atrás</td><td>Adelanto con <code>ServerTime − fireTime</code>; el Master decide el impacto</td><td><a href="#combate">DIS-01</a></td></tr>
+      <tr><td>Distinta latencia al largar</td><td>Uno arranca antes que otro</td><td>Hora de largada en el reloj del servidor (<code>startTime</code>)</td><td><a href="#partida">PAR-02</a></td></tr>
+      <tr><td>Dos jugadores por el mismo recurso</td><td>Los dos creen que lo agarraron</td><td>El Master atiende en orden de llegada y responde</td><td><a href="#combate">BAR-04</a></td></tr>
+      <tr><td>Corte de conexión</td><td>Quedar afuera de la partida</td><td>PlayerTtl 30 s, reconexión automática y PaintSnapshot</td><td><a href="#desconexiones">REC-02</a></td></tr>
+      <tr><td>Reloj durante un corte</td><td>El tiempo se congela o salta</td><td><code>ServerTime</code> sigue con el desfase guardado</td><td><a href="#eventos">Server Time</a></td></tr>
+      <tr><td>Datos falsos de un cliente</td><td>Pintura o puntaje imposibles</td><td>El Master no pinta tramos imposibles ni acepta resultados que no sean suyos</td><td><a href="#pintura">PIN-01</a></td></tr>
+    </tbody>
+  </table></div>
+
+  <h3>Las tres técnicas de la clase, en una frase cada una</h3>
+  <div class="cards">
+    <div class="card"><div class="h">Interpolación</div><p>Mostrar el pasado entre dos datos reales. Autos ajenos, 100 ms atrás. Nunca inventa posiciones.</p></div>
+    <div class="card"><div class="h">Extrapolación</div><p>Estimar hacia adelante con la última velocidad cuando faltan datos. Como máximo 250 ms.</p></div>
+    <div class="card"><div class="h">Predicción y conciliación</div><p>Mostrar al instante lo que el jugador espera y corregirlo con lo que confirma la autoridad. Pintura propia, con vencimiento de 1,5 s.</p></div>
+  </div>
+  <p>Y dos más que no estaban con ese nombre en la clase pero salen de sus ideas: el <b>adelanto por timestamp</b> (ubicar algo según cuándo pasó y no según cuándo llegó el aviso) y el <b>reloj compartido</b> (la base de todas: sin <code>PhotonNetwork.Time</code> no se puede interpolar, adelantar un proyectil ni largar juntos).</p>
+
+  <h3>Frecuencias y volumen</h3>
+  <div class="tablewrap"><table>
+    <thead><tr><th>Flujo</th><th>Frecuencia</th><th>Confiable</th><th>Tamaño aproximado</th></tr></thead>
+    <tbody>
+      <tr><td>Estado de cada auto</td><td>20 por segundo (SendRate 30, SerializationRate 20), solo si cambió</td><td>No</td><td>3 floats de posición, 4 de rotación, 3 de velocidad, 1 de volante y 1 byte</td></tr>
+      <tr><td>PaintDelta</td><td>Cada 100 ms, solo si hubo cambios</td><td>Sí</td><td>3 B + 7 B por jugador + 2 B por celda</td></tr>
+      <tr><td>Puntaje</td><td>Cada 1 s, solo si cambió</td><td>Sí (propiedades)</td><td>Dos enteros por sala y un par por jugador</td></tr>
+      <tr><td>Disparo, impacto, barril, pickup</td><td>Por acción</td><td>Sí</td><td>Decenas de bytes</td></tr>
+      <tr><td>PaintSnapshot</td><td>Solo al entrar o reconectarse</td><td>Sí</td><td>Hasta 4 KB de equipos más dueños y contadores</td></tr>
+    </tbody>
+  </table></div>
+
+  <h3>Cómo lo probamos: el simulador de lag de Photon</h3>
+  <div class="box teoria"><div class="t">En la materia · Network Simulator</div><p>Photon permite simular lag, pérdida y jitter desde código (<code>LoadBalancingPeer.NetworkSimulationSettings</code>) o con el componente <b>Photon Lag Simulation Gui</b>.</p></div>
+  <p><code>PhotonManager</code> agrega el componente <code>PhotonLagSimulationGui</code> al arrancar, oculto. Se abre con <b>F10 en cualquier build</b>, incluso en el de entrega, para poder mostrarlo en la presentación. Al abrirlo libera el cursor y al cerrarlo lo deja como estaba.</p>
+  <pre data-file="Assets/Scripts/Transport/PhotonManager.cs" data-start="50" data-nolines>
+            // Simulador de lag, latencia y pérdida de paquetes de Photon. Se abre con F10 en cualquier build,
+            // también en el de entrega, para poder mostrarlo en la presentación.
+            _lagGui = gameObject.AddComponent&lt;PhotonLagSimulationGui&gt;();
+            _lagGui.Visible = false;
+            _lagGui.WindowRect = new Rect(16f, 120f, 260f, 100f);</pre>
+  <div class="box decision"><div class="t">Condiciones de prueba</div><p>Probamos con <b>150 a 250 ms de lag, 30 ms de jitter y 5 % de pérdida</b>. Con esos valores el auto propio sigue respondiendo igual, los autos ajenos se ven suaves, la pintura propia aparece pegada al auto y la confirmada llega unos 300 ms después.</p></div>
+  <div class="box recordar"><div class="t">Para recordar</div><p>Para cada síntoma de lag hay una técnica concreta en el código. Lo continuo se suaviza (interpolación y extrapolación), lo propio se predice, lo puntual se fecha con el reloj del servidor y lo disputado lo arbitra el Master.</p></div>
+</section>

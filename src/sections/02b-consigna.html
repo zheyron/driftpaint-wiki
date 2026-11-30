@@ -1,0 +1,173 @@
+<section class="chapter" id="consigna">
+  <p class="kicker">2º parcial · Preguntas y respuestas</p>
+  <h2 data-short="La consigna, respondida">La consigna del parcial, respondida</h2>
+  <p class="lead">Nos hicimos las preguntas que haría un docente (o un lead de un estudio) sobre cada punto de la consigna, y las respondimos como equipo. Cada respuesta es corta y lleva al capítulo donde está el detalle. La idea es que hasta alguien que recién empieza en videojuegos pueda seguirla.</p>
+
+  <h3>Resumen: requisito por requisito</h3>
+  <div class="tablewrap"><table>
+    <thead><tr><th>Requisito de la consigna</th><th>Estado</th><th>En una línea</th></tr></thead>
+    <tbody>
+      <tr><td>Conectarse a Photon</td><td>Hecho</td><td>PhotonManager conecta con nickname, entra al lobby y maneja salas.</td></tr>
+      <tr><td>Sync de datos y estado, con cobertura ante desconexiones</td><td>Hecho</td><td>Cada dato tiene un solo dueño; lo importante vive en la sala; PlayerTtl 30 s y migración de Master.</td></tr>
+      <tr><td>Experiencia aceptable con red desfavorable</td><td>Hecho</td><td>Predicción, interpolación, extrapolación, reconciliación y timestamps.</td></tr>
+      <tr><td>RPCs o eventos de red</td><td>Hecho</td><td>12 códigos de RaiseEvent, validados al recibir.</td></tr>
+      <tr><td>Interacción entre jugadores</td><td>Hecho</td><td>Disparos con stun y slow, barriles, robar pintura, choques y aros disputados.</td></tr>
+      <tr><td>Loop de juego completo</td><td>Hecho</td><td>Menú, salas, lobby, carga, cuenta regresiva, partida, desempate, resultados y revancha.</td></tr>
+      <tr><td>UI con sentido</td><td>Hecho</td><td>HUD, tabla, avisos, pantallas de carga y resultados, opciones.</td></tr>
+      <tr><td>Nicknames visibles</td><td>Hecho</td><td>Placa sobre cada auto con el color del equipo, lobby, tabla y avisos.</td></tr>
+      <tr><td>Avatars sincronizados</td><td>Hecho</td><td>CarNetworkSync con buffer, Hermite y extrapolación.</td></tr>
+      <tr><td>Animaciones sincronizadas</td><td>Hecho</td><td>Ruedas, partículas, marcas y sonido calculados con velocidad y volante sincronizados.</td></tr>
+      <tr><td>Evento sincronizado para todos</td><td>Hecho</td><td>Largada con <code>startTime</code> en el reloj del servidor.</td></tr>
+      <tr><td>Concurrencia sobre recursos</td><td>Hecho</td><td>Pickups y celdas disputadas, resueltos por el Master en un solo orden.</td></tr>
+      <tr><td>Photon Lag Simulator</td><td>Hecho</td><td>PhotonLagSimulationGui en todos los builds, con F10.</td></tr>
+      <tr><td>Lag consideration / compensation</td><td>Hecho</td><td>Adelanto de proyectiles por <code>fireTime</code> e interpolación por <code>SentServerTime</code>.</td></tr>
+    </tbody>
+  </table></div>
+  <h4>Extras (había que elegir 5)</h4>
+  <div class="tablewrap"><table>
+    <thead><tr><th>Extra</th><th>Estado</th><th>Dónde</th></tr></thead>
+    <tbody>
+      <tr><td>“Seamless” reconnection</td><td>Hecho</td><td><a href="#desconexiones">Reconexión automática, volver desde el menú y PaintSnapshot</a></td></tr>
+      <tr><td>Serialización y envío de custom package</td><td>Hecho</td><td><a href="#pintura">PaintDelta y PaintSnapshot con RegisterType</a></td></tr>
+      <tr><td>Guardado local entre sesiones con encriptación</td><td>Hecho</td><td><a href="#serializacion">JSON con AES-256</a></td></tr>
+      <tr><td>Live Ops con Unity Remote Config</td><td>Hecho</td><td><a href="#liveops">Mapas, autos, stats y música</a></td></tr>
+      <tr><td>Localization</td><td>Hecho</td><td>Unity Localization: español, inglés, japonés y chino, con SFX y voces localizadas</td></tr>
+      <tr><td>Arquitectura de capas</td><td>Hecho</td><td><a href="#arquitectura">Gameplay, Red y Transporte</a></td></tr>
+      <tr><td>Consumir una API</td><td>Parcial</td><td>Unity Gaming Services (Authentication y Remote Config) con su SDK</td></tr>
+      <tr><td>Photon Voice o equivalente</td><td>No</td><td>Está en el GDD pero no se implementó (ticket DP-132)</td></tr>
+    </tbody>
+  </table></div>
+  <p>Cumplimos seis extras completos, uno más de los cinco pedidos.</p>
+
+  <h3>Sincronización y estado</h3>
+  <details class="sys" open><summary><span class="name">¿Cómo hacemos el sync de datos?</span></summary><div style="padding:0 16px 12px">
+    <p>Usamos tres canales de Photon, cada uno para un tipo de dato:</p>
+    <ul>
+      <li><b>OnPhotonSerializeView</b> para lo que cambia todo el tiempo (el movimiento del auto), 20 veces por segundo y sin confirmación de llegada.</li>
+      <li><b>RaiseEvent</b> para lo que pasa una vez (un disparo, un lote de pintura, un pedido de pickup), siempre confiable.</li>
+      <li><b>Room y Player Properties</b> para el estado que tiene que poder leer cualquiera en cualquier momento (fase, reloj, puntaje, equipos, inventario), incluso quien entra tarde o un Master nuevo.</li>
+    </ul>
+    <p>Y una regla: cada dato tiene un solo dueño de la verdad. Ver <a href="#estado">Estado de juego</a>.</p>
+  </div></details>
+  <details class="sys"><summary><span class="name">¿Qué sincronizamos y qué no?</span></summary><div style="padding:0 16px 12px">
+    <p><b>Sí:</b> posición, rotación, velocidad y volante de cada auto; la grilla de pintura (en lotes); disparos, impactos, barriles y pickups; fase, reloj y puntaje; equipos, auto elegido, Listo; estado de los aros; la configuración de Live Ops.</p>
+    <p><b>No:</b> la textura del piso, las animaciones, las partículas, el tiempo restante, el drift de los autos ajenos y los avisos. Todo eso se calcula en cada cliente con datos que ya llegaron. Mandar menos es la primera optimización.</p>
+  </div></details>
+  <details class="sys"><summary><span class="name">¿Quién tiene la última palabra en cada cosa? (roles)</span></summary><div style="padding:0 16px 12px">
+    <p>No hay roles de juego distintos: todos los autos tienen las mismas reglas. Hay un solo rol de red especial, el <b>Master Client</b>, que arbitra la grilla, los impactos, los barriles, los pickups, los aros, el reloj y el puntaje. Cada jugador es dueño de su auto. Ver la tabla de autoridad en <a href="#desconexiones">Autoridad y desconexiones</a>.</p>
+  </div></details>
+  <details class="sys"><summary><span class="name">¿Qué pasa si se desconecta un jugador? ¿Y si se va el Master?</span></summary><div style="padding:0 16px 12px">
+    <p><b>Un jugador:</b> la sala le guarda el lugar 30 s. Su auto queda como fantasma, su pintura sigue y su equipo sigue jugando. El juego intenta reconectarlo solo; al volver es el mismo jugador y recibe la grilla completa. Si no vuelve, se borran sus objetos.</p>
+    <p><b>El Master:</b> Photon elige otro. Como todo lo oficial está replicado en todos los clientes o guardado en la sala, el nuevo Master sigue desde el frame siguiente sin recalcular nada.</p>
+    <p><b>Todo un equipo:</b> si nadie vuelve dentro de los 30 s, gana el otro equipo. Ver <a href="#desconexiones">Desconexiones</a>.</p>
+  </div></details>
+
+  <h3>Eventos de red</h3>
+  <details class="sys" open><summary><span class="name">¿Qué RPCs o eventos usamos?</span></summary><div style="padding:0 16px 12px">
+    <p>Ningún RPC. Doce eventos de RaiseEvent: FireRequest, ProjectileImpact, DropBarrelRequest, BarrelExplode, PickupRequest, PickupResult, PaintDelta, PaintSnapshot, PaintSnapshotRequest, TeamChangeRequest, RingCharge y Chat. La tabla con quién manda cada uno está en <a href="#eventos">Eventos de red</a>.</p>
+  </div></details>
+  <details class="sys"><summary><span class="name">¿Por qué RaiseEvent y no RPC?</span></summary><div style="padding:0 16px 12px">
+    <p>Porque nuestros mensajes son de sistemas, no de objetos: un disparo o un lote de pintura no le pertenecen a ningún GameObject. Un RPC necesita una PhotonView y un componente en el mismo objeto; RaiseEvent no. Además, con RaiseEvent hay un solo punto de entrada donde validamos todo, y el gameplay nunca ve Photon.</p>
+  </div></details>
+  <details class="sys"><summary><span class="name">¿Cómo decidimos el destino y la confiabilidad de cada evento?</span></summary><div style="padding:0 16px 12px">
+    <ul>
+      <li><b>Pedidos</b> (soltar barril, pickup, cambio de equipo, pedir la grilla) van <b>solo al Master</b>, porque es el que decide.</li>
+      <li><b>Resultados</b> (impactos, explosiones, PaintDelta) van del Master <b>a todos los demás</b>, y solo se aceptan si vienen del Master.</li>
+      <li><b>La grilla completa</b> va <b>solo al que la pidió</b>.</li>
+      <li><b>El disparo</b> va del tirador a todos, porque cada uno tiene que simular el proyectil.</li>
+      <li><b>Todos son confiables</b>: pasan una vez y no se pueden perder. Ninguno se guarda en el servidor: lo que necesita quien entra tarde está en las propiedades de la sala.</li>
+    </ul>
+  </div></details>
+
+  <h3>Mala red</h3>
+  <details class="sys" open><summary><span class="name">¿Cómo buscamos una experiencia aceptable con mala red? ¿Qué técnicas usamos?</span></summary><div style="padding:0 16px 12px">
+    <ul>
+      <li><b>Predicción local:</b> el auto propio y su pintura responden al instante.</li>
+      <li><b>Interpolación con buffer:</b> los autos ajenos se dibujan 100 ms en el pasado, entre dos estados reales, con una curva que respeta la velocidad.</li>
+      <li><b>Extrapolación corta:</b> si faltan paquetes, el auto sigue con su velocidad hasta 250 ms.</li>
+      <li><b>Reconciliación:</b> la pintura confirmada por el Master pisa la predicha; lo no confirmado vence a los 1,5 s.</li>
+      <li><b>Timestamps:</b> los proyectiles se adelantan según cuándo se dispararon; la largada se fija con una hora del servidor.</li>
+      <li><b>Saltos:</b> un contador de teletransportes evita que un auto cruce el mapa volando.</li>
+    </ul>
+    <p>La tabla completa, problema por problema, está en <a href="#lag">Mala red y pruebas</a>.</p>
+  </div></details>
+  <details class="sys"><summary><span class="name">¿Cómo manejamos el jitter para que los autos no se teletransporten?</span></summary><div style="padding:0 16px 12px">
+    <p>Cada estado del auto se guarda con la hora en que se envió (<code>SentServerTime</code>), no con la hora en que llegó. El auto se dibuja en un instante fijo del pasado (ahora menos 100 ms), entre los dos estados que lo rodean. Si dos paquetes llegan juntos o desordenados no importa: se usan según cuándo se mandaron, y el que llega más viejo que el último se descarta. Ver <a href="#autos">Autos en red</a> y probar el <b>LAB 6</b>.</p>
+  </div></details>
+  <details class="sys"><summary><span class="name">¿Cómo lo probamos?</span></summary><div style="padding:0 16px 12px">
+    <p>Con el Photon Lag Simulator, que se abre con F10 en cualquier build. Probamos con 150 a 250 ms de lag, 30 ms de jitter y 5 % de pérdida.</p>
+  </div></details>
+  <details class="sys"><summary><span class="name">¿Hacemos lag compensation?</span></summary><div style="padding:0 16px 12px">
+    <p>Sí, de dos formas: cada cliente adelanta el proyectil según <code>ServerTime − fireTime</code>, y los autos se interpolan según la hora de envío. Lo que no hacemos es rebobinar a los blancos al detectar un impacto: el Master usa las posiciones que él ve. Lo explicamos en <a href="#combate">Combate</a>.</p>
+  </div></details>
+
+  <h3>Interacción entre jugadores</h3>
+  <details class="sys" open><summary><span class="name">¿Qué interacciones hay entre jugadores y cómo funciona cada una?</span></summary><div style="padding:0 16px 12px">
+    <div class="tablewrap"><table>
+      <thead><tr><th>Interacción</th><th>Cómo funciona en red</th></tr></thead>
+      <tbody>
+        <tr><td>Disparar</td><td>El tirador manda FireRequest con su hora; todos simulan el proyectil; el Master decide el impacto y avisa.</td></tr>
+        <tr><td>Aturdir y frenar</td><td>El Master dice a quién le pegó; el dueño de ese auto aplica el stun (2 s sin pintar) o el slow a su propia física.</td></tr>
+        <tr><td>Barriles</td><td>Se piden al Master, que los crea como Room Objects; explotan si un rival los pisa, con los mismos efectos que el disparo.</td></tr>
+        <tr><td>Robar pintura</td><td>Pintar sobre celdas rivales: el Master las cambia de equipo y le cuenta un robo a quien pinta.</td></tr>
+        <tr><td>Disputar un aro</td><td>Cada cruce suma una carga a tu equipo o le resta una al rival; el Master cuenta los cruces con las posiciones.</td></tr>
+        <tr><td>Disputar un pickup</td><td>Los dos piden; el Master le da el barril al primer pedido que le llega.</td></tr>
+        <tr><td>Chocar</td><td>Física local de cada dueño contra el auto remoto (cinemático).</td></tr>
+      </tbody>
+    </table></div>
+  </div></details>
+
+  <h3>Concurrencia y eventos sincronizados</h3>
+  <details class="sys" open><summary><span class="name">¿Cómo manejamos la concurrencia?</span></summary><div style="padding:0 16px 12px">
+    <p>Cualquier recurso que dos jugadores pueden querer a la vez lo decide un solo actor, el Master, en un solo orden:</p>
+    <ul>
+      <li><b>Pickups:</b> se atienden en orden de llegada; el primero recibe el barril y el segundo un rechazo.</li>
+      <li><b>Celdas:</b> si dos autos pisan la misma celda en el mismo lote, gana la última escritura que procesa el Master.</li>
+      <li><b>Aros:</b> si dos rivales cruzan casi juntos, el Master los procesa en orden; si el primero completa la carga, el segundo cruce se ignora porque el aro ya gira.</li>
+      <li><b>Inventario:</b> solo el Master descuenta barriles, así no se puede soltar uno que no se tiene.</li>
+    </ul>
+    <p>Probalo en el <b>LAB 8</b> del capítulo <a href="#combate">Combate</a>.</p>
+  </div></details>
+  <details class="sys"><summary><span class="name">¿Cuál es nuestro evento sincronizado para todos los jugadores?</span></summary><div style="padding:0 16px 12px">
+    <p>La largada. El Master espera a que todos carguen la escena y publica <code>startTime</code>: la hora del servidor en que termina la cuenta 3, 2, 1. Cada cliente cuenta contra el mismo reloj y suelta el auto en el mismo instante, sin importar su latencia. Ver <a href="#partida">Reloj y partida</a> y el <b>LAB 9</b>.</p>
+  </div></details>
+
+  <h3>Loop, UI, nicknames y avatars</h3>
+  <details class="sys" open><summary><span class="name">¿Cuál es el loop completo del juego?</span></summary><div style="padding:0 16px 12px">
+    <p>Main Menu (nickname) → Salas (lista o crear) → Lobby (equipos, auto, mapa, duración, chat, Listo) → Pantalla de carga sincronizada → Cuenta regresiva → Partida de 2 a 5 min → Desempate de 1 min si hay empate exacto → Resultados (victoria o derrota, porcentajes, tablas, MVP) → Revancha (vuelve al lobby) o salir. Cada paso es una fase guardada en la sala. Ver <a href="#partida">Reloj y partida</a>.</p>
+  </div></details>
+  <details class="sys"><summary><span class="name">¿Cuáles son las condiciones de victoria?</span></summary><div style="padding:0 16px 12px">
+    <p>Gana el equipo con más celdas al terminar el tiempo (alcanza con una más). Empate exacto: desempate de 1 minuto sobre la misma grilla, las veces que haga falta. Si un equipo entero se va y nadie vuelve en 30 s, gana el otro. El puntaje individual (celdas en pie + robos) define el orden y el MVP, pero no el resultado.</p>
+  </div></details>
+  <details class="sys"><summary><span class="name">¿Cómo se ven los nicknames y por qué no los usamos como ID?</span></summary><div style="padding:0 16px 12px">
+    <p>Sobre cada auto flota el nickname con el color de su equipo, y aparece en el lobby, la tabla y los avisos. Como vimos en clase, el nickname de Photon no es único, así que para la lógica (dueño de una celda, tirador, pedido de pickup) usamos siempre el ActorNumber.</p>
+  </div></details>
+  <details class="sys"><summary><span class="name">¿Cómo sincronizamos los avatars y sus animaciones?</span></summary><div style="padding:0 16px 12px">
+    <p>El avatar es el auto: su estado viaja por <code>CarNetworkSync</code>. Las animaciones (ruedas, humo, marcas de drift, partículas de pintura, motor) no viajan: cada cliente las calcula con la velocidad y el giro del volante que ya llegan, que están interpolados, así se ven suaves y coinciden en todas las pantallas.</p>
+  </div></details>
+
+  <h3>Optimización y buenas prácticas</h3>
+  <details class="sys" open><summary><span class="name">¿Qué optimizaciones de red hicimos?</span></summary><div style="padding:0 16px 12px">
+    <ul>
+      <li><b>Pintar no cuesta mensajes de los clientes:</b> el Master pinta con las posiciones que ya recibe.</li>
+      <li><b>Delta sync:</b> solo se mandan las celdas que cambiaron, en lotes cada 100 ms y solo si hubo cambios.</li>
+      <li><b>Custom package binario:</b> 2 bytes por celda; el snapshot comprime equipos a 2 bits por celda con RLE.</li>
+      <li><b>Los proyectiles no son objetos de red:</b> un solo evento por disparo, sin PhotonView ni Instantiate.</li>
+      <li><b>El reloj y los avisos se calculan</b> con propiedades ya publicadas, sin mensajes periódicos.</li>
+      <li><b>El puntaje se publica cada 1 s y solo si cambió.</b></li>
+      <li><b>El movimiento va como UnreliableOnChange:</b> no se reenvía y no se manda si el auto no cambió.</li>
+    </ul>
+  </div></details>
+  <details class="sys"><summary><span class="name">¿Cómo evitamos que un cliente haga trampa?</span></summary><div style="padding:0 16px 12px">
+    <p>Los clientes mandan lo que hicieron, nunca el resultado. El Master revalida el cooldown de los disparos, no pinta tramos imposibles, descuenta el inventario y solo acepta impactos, pintura y resultados de pickups que vengan de él. El puntaje sale de la grilla que pinta el Master, así que nadie puede inflarlo. Lo que sí controla cada cliente es la posición de su auto: es el precio de que maneje sin demora.</p>
+  </div></details>
+
+  <h3>Para la presentación</h3>
+  <div class="cards">
+    <div class="card"><div class="h">De qué se trata</div><p>Autos que pintan el piso al andar; gana el equipo con más terreno. Ver <a href="#juego">El juego</a>.</p></div>
+    <div class="card"><div class="h">Features de red</div><p>Grilla autoritativa con predicción, interpolación con buffer, proyectiles con timestamp, reconexión y migración de Master.</p></div>
+    <div class="card"><div class="h">Desafíos</div><p>Sincronizar 16.384 celdas sin saturar la red, autos con drift que no se vean a saltos, y que el Master se pueda ir en cualquier momento.</p></div>
+    <div class="card"><div class="h">Configuración y API</div><p>Unity Remote Config con environments dv y production, claves de mapas, autos, stats y música. Ver <a href="#liveops">Live Ops</a>.</p></div>
+  </div>
+  <div class="box recordar"><div class="t">Cómo mostrarlo en vivo</div><ol><li>Abrir dos builds, crear una sala con un nickname y unirse con el otro.</li><li>Marcar Listo, iniciar y mostrar la carga sincronizada y la largada.</li><li>Pintar, disparar, soltar un barril y pelear un pickup.</li><li>Abrir el simulador con F10 y subir el lag a 250 ms: el auto propio sigue igual y la pintura propia aparece al instante.</li><li>Cerrar un cliente a mitad de partida y volver con RECONECTARSE.</li><li>Cerrar el host y mostrar que la partida sigue con el nuevo Master.</li></ol></div>
+</section>

@@ -1,0 +1,66 @@
+<section class="chapter" id="estado">
+  <p class="kicker">Clase 03 · Estado de juego</p>
+  <h2 data-short="Estado de juego">Qué es el estado de juego en Driftpaint</h2>
+  <div class="box teoria"><div class="t">En la materia · JenR-4 Estado de juego</div><p>El <b>Game State</b> es toda la información que tiene que pasar por la red para que las distintas instancias del juego funcionen igual. Para cada dato hay que responder: qué información es válida, qué actor tiene la última palabra, cómo sincronizar sin que el usuario note cambios bruscos y qué mecanismo conviene.</p></div>
+  <p class="lead">Respondimos esas cuatro preguntas para cada dato del juego. El resultado es esta tabla, que es la versión corta de todo el documento.</p>
+
+  <div class="tablewrap"><table>
+    <thead><tr><th>Dato</th><th>Última palabra</th><th>Mecanismo</th><th>Cómo se evita el cambio brusco</th></tr></thead>
+    <tbody>
+      <tr><td>Movimiento del auto</td><td>Su dueño</td><td><code>OnPhotonSerializeView</code> (no confiable, 20 Hz)</td><td>Buffer de 100 ms, curva de Hermite, extrapolación corta y salto directo en teletransportes</td></tr>
+      <tr><td>Grilla de pintura</td><td>Master</td><td>RaiseEvent <code>PaintDelta</code> cada 100 ms y <code>PaintSnapshot</code> al entrar</td><td>Predicción local de la pintura propia y reconciliación</td></tr>
+      <tr><td>Disparos</td><td>Tirador (disparo) y Master (impacto)</td><td>RaiseEvent con <code>fireTime</code></td><td>Cada cliente adelanta el proyectil según cuándo se disparó</td></tr>
+      <tr><td>Barriles y pickups</td><td>Master</td><td>Room Objects y RaiseEvent pedido/respuesta</td><td>El Master atiende en orden de llegada</td></tr>
+      <tr><td>Fase de la partida y reloj</td><td>Master</td><td>Room Properties <code>state</code>, <code>startTime</code>, <code>duration</code></td><td>Cada cliente calcula el tiempo con el reloj del servidor</td></tr>
+      <tr><td>Puntaje</td><td>Master</td><td>Room Properties <code>scoreA</code>, <code>scoreB</code> y Player Property <code>pts</code></td><td>Se publica cada 1 s y solo si cambió</td></tr>
+      <tr><td>Equipo, auto, Listo, barriles</td><td>Master (equipo, barriles) y cada jugador (auto, Listo)</td><td>Player Properties <code>team</code>, <code>car</code>, <code>readyFor</code>, <code>brl</code></td><td>Quedan guardadas en la sala</td></tr>
+      <tr><td>Aros</td><td>Master</td><td>Room Property <code>rings</code> (JSON) y RaiseEvent <code>RingCharge</code></td><td>La animación se calcula con la hora de servidor guardada</td></tr>
+      <tr><td>Configuración de Live Ops</td><td>Host al crear la sala</td><td>Room Property <code>cfg</code></td><td>No cambia durante la sala</td></tr>
+    </tbody>
+  </table></div>
+
+  <h3>Lo que no sincronizamos</h3>
+  <p>Tan importante como lo que viaja es lo que no viaja. Todo esto se calcula en cada cliente con datos que ya tiene:</p>
+  <ul>
+    <li><b>Ruedas, humo, partículas y marcas de drift:</b> salen de la velocidad y del giro del volante, que ya vienen en el estado del auto. Es nuestra forma de tener <b>animaciones sincronizadas</b> sin mandar un byte extra.</li>
+    <li><b>La textura del piso:</b> sale de la grilla. Nunca se manda una imagen.</li>
+    <li><b>El tiempo restante:</b> sale de <code>startTime</code> y del reloj del servidor. No se manda un mensaje por segundo.</li>
+    <li><b>El drift de los autos ajenos:</b> el Master lo deduce del ángulo entre la trompa y la dirección del movimiento (más de 18°).</li>
+    <li><b>La cuenta regresiva y la voz de largada:</b> cada cliente la toca con su propio reloj, en su idioma.</li>
+    <li><b>Los avisos de MVP y de cambio de líder:</b> cada cliente los arma comparando las propiedades que publica el Master.</li>
+  </ul>
+
+  <h3>PhotonView, IsMine y OnPhotonSerializeView</h3>
+  <div class="box teoria"><div class="t">En la materia · JenR-4</div><p>La PhotonView no sincroniza nada sola: administra los mensajes y los deriva a los componentes observados. <code>photonView.IsMine</code> distingue el objeto propio del ajeno. Con <code>IPunObservable</code> se escribe <code>OnPhotonSerializeView</code>: si el stream escribe, <code>SendNext</code>; si lee, <code>ReceiveNext</code>, en el mismo orden.</p></div>
+  <p>En Driftpaint el único componente observado es <code>CarNetworkSync</code>. Usa los mismos tres conceptos de la clase:</p>
+  <pre data-file="Assets/Scripts/Transport/CarNetworkSync.cs" data-start="55" data-nolines data-fn="ApplyMode + OnPhotonSerializeView (escritura)">
+        void ApplyMode()
+        {
+            if (_modeApplied || _view == null) return;
+            _modeApplied = true;
+            _car.SetMode(_view.IsMine ? CarSimulationMode.Local : CarSimulationMode.Remote);
+        }
+        // ...
+        public void OnPhotonSerializeView(PhotonStream stream, PhotonMessageInfo info)
+        {
+            if (stream.IsWriting)
+            {
+                stream.SendNext(_car.Position);
+                stream.SendNext(_car.Rotation);
+                stream.SendNext(_car.Velocity);
+                stream.SendNext(_car.SteerInput);
+                stream.SendNext(_teleportCount);
+                return;
+            }</pre>
+  <p>La diferencia con el ejemplo de clase está en lo que hacemos con <code>IsMine</code>: no solo ignoramos el input del auto ajeno, lo pasamos a <b>modo remoto</b>. En ese modo el Rigidbody es cinemático y la física local no pelea contra la posición que llega por red, que es lo que recomendaba la clase de Lag. La lectura del stream y lo que pasa después está en <a href="#autos">Autos en red</a>.</p>
+  <div class="box decision"><div class="t">Decisión</div><p>Usamos nuestro propio <code>CarNetworkSync</code> en vez de <code>PhotonTransformView</code> o <code>PhotonRigidbodyView</code>. Necesitábamos mandar la velocidad y el giro (para extrapolar y para las animaciones), guardar la hora de envío de cada estado y detectar teletransportes. Los componentes de Photon no hacen ninguna de las tres cosas.</p></div>
+
+  <h3>Para qué usamos el MasterClient</h3>
+  <div class="box teoria"><div class="t">En la materia · JenR-4 y JenR-MasterClient</div><p>Siempre hay un MasterClient por sala, y conviene usarlo para lo que tiene que pasar una sola vez: inicio y fin de partida, creación de props o lógica que no hace falta calcular en todos.</p></div>
+  <p>Cada sistema pregunta si es autoridad con una propiedad <code>IsAuthority</code>, que es verdadera en el Master o cuando se juega sin conexión:</p>
+  <pre data-file="Assets/Scripts/Gameplay/Paint/PaintSystem.cs" data-start="71">
+        /// &lt;summary&gt;El Master, o este cliente si se juega solo.&lt;/summary&gt;
+        public bool IsAuthority =&gt; !_online || _mediator.IsMaster;</pre>
+  <p>Como la pregunta se hace en cada frame y no se guarda, si el Master cambia, el nuevo empieza a cumplir el rol en el frame siguiente sin código especial.</p>
+  <div class="box recordar"><div class="t">Para recordar</div><p>Cada dato tiene un solo dueño de la verdad. Lo continuo va por OnPhotonSerializeView, lo puntual por RaiseEvent y lo que tiene que sobrevivir a un corte va en propiedades de la sala. Todo lo demás se calcula localmente.</p></div>
+</section>

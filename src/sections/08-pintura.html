@@ -1,0 +1,518 @@
+<section class="chapter" id="pintura">
+  <p class="kicker">PIN · Pintura y terreno</p>
+  <h2 data-short="Pintura de punta a punta">La pintura, de punta a punta</h2>
+  <div class="chips"><a class="chip" href="#mapa" data-sys="PIN-01">PIN-01</a><a class="chip" href="#mapa" data-sys="PIN-02">PIN-02</a><a class="chip" href="#mapa" data-sys="PIN-03">PIN-03</a><a class="chip" href="#mapa" data-sys="PIN-04">PIN-04</a><a class="chip" href="#mapa" data-sys="PIN-05">PIN-05</a><a class="chip" href="#mapa" data-sys="PIN-06">PIN-06</a><a class="chip" href="#mapa" data-sys="PIN-07">PIN-07</a><a class="chip" href="#mapa" data-sys="PIN-08">PIN-08</a><a class="chip" href="#mapa" data-sys="PIN-09">PIN-09</a><a class="chip" href="#mapa" data-sys="PTS-01">PTS-01</a></div>
+  <p class="lead">Este capítulo sigue una gota de pintura desde que sale del caño de escape hasta que se ve en el piso de todos los jugadores y suma puntos. Pasa por una grilla, un rasterizador, dos copias de esa grilla, un mensaje binario propio, una textura y un shader.</p>
+  <dl class="ficha">
+    <div><div class="k">Quién decide</div><div class="v">El Master tiene la grilla oficial. Cada cliente predice solo su propio auto.</div></div>
+    <div><div class="k">Qué viaja</div><div class="v">Nada extra desde los clientes. Del Master: PaintDelta cada 100 ms y PaintSnapshot a pedido.</div></div>
+    <div><div class="k">Scripts</div><div class="v">PaintSystem, PaintGrid, PaintRasterizer, PaintMessages, PaintSurfaceView, WetPaint.shader</div></div>
+    <div><div class="k">Temas de clase</div><div class="v">Estado de juego, autoridad, custom package, delta sync, predicción y conciliación</div></div>
+  </dl>
+
+  <h3>El recorrido completo</h3>
+  <div class="diagram"><svg viewBox="0 0 900 360" role="img" aria-label="Recorrido de la pintura desde el auto hasta el shader">
+    <defs><marker id="a2" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto"><path class="d-ar" d="M0 0 L10 5 L0 10z"/></marker></defs>
+    <text class="d-zt" x="20" y="22">EN EL MASTER</text>
+    <rect class="d-box a" x="20" y="34" width="150" height="62" rx="10"/><text class="d-t b" x="95" y="60" text-anchor="middle">Posiciones</text><text class="d-t s" x="95" y="78" text-anchor="middle">ya llegan (AUT-02)</text>
+    <rect class="d-box" x="200" y="34" width="150" height="62" rx="10"/><text class="d-t b" x="275" y="60" text-anchor="middle">Tramo del caño</text><text class="d-t s" x="275" y="78" text-anchor="middle">Sample, cada frame</text>
+    <rect class="d-box" x="380" y="34" width="150" height="62" rx="10"/><text class="d-t b" x="455" y="60" text-anchor="middle">Rasterizar</text><text class="d-t s" x="455" y="78" text-anchor="middle">tramo → celdas</text>
+    <rect class="d-box m" x="560" y="34" width="150" height="62" rx="10"/><text class="d-t b" x="635" y="60" text-anchor="middle">Grilla oficial</text><text class="d-t s" x="635" y="78" text-anchor="middle">PaintGrid (confirmada)</text>
+    <rect class="d-box y" x="740" y="34" width="140" height="62" rx="10"/><text class="d-t b" x="810" y="60" text-anchor="middle">PaintDelta</text><text class="d-t s" x="810" y="78" text-anchor="middle">cada 100 ms</text>
+    <path class="d-l" d="M170 65 H196" marker-end="url(#a2)"/><path class="d-l" d="M350 65 H376" marker-end="url(#a2)"/><path class="d-l" d="M530 65 H556" marker-end="url(#a2)"/><path class="d-l" d="M710 65 H736" marker-end="url(#a2)"/>
+    <text class="d-zt" x="20" y="152">EN CADA CLIENTE</text>
+    <rect class="d-box a" x="20" y="164" width="150" height="62" rx="10"/><text class="d-t b" x="95" y="190" text-anchor="middle">Auto propio</text><text class="d-t s" x="95" y="208" text-anchor="middle">Predict (al instante)</text>
+    <rect class="d-box m" x="380" y="164" width="150" height="62" rx="10"/><text class="d-t b" x="455" y="190" text-anchor="middle">Grilla confirmada</text><text class="d-t s" x="455" y="208" text-anchor="middle">solo lo del Master</text>
+    <rect class="d-box g" x="560" y="164" width="150" height="62" rx="10"/><text class="d-t b" x="635" y="190" text-anchor="middle">Grilla que se ve</text><text class="d-t s" x="635" y="208" text-anchor="middle">confirmada + predicha</text>
+    <path class="d-l" d="M810 96 V130 H455 V160" marker-end="url(#a2)"/><text class="d-t s" x="600" y="124">OnPaintDelta</text>
+    <path class="d-l" d="M530 195 H556" marker-end="url(#a2)"/><path class="d-l" d="M170 195 Q360 250 556 205" marker-end="url(#a2)"/>
+    <rect class="d-box" x="560" y="270" width="150" height="62" rx="10"/><text class="d-t b" x="635" y="296" text-anchor="middle">Textura 128 x 128</text><text class="d-t s" x="635" y="314" text-anchor="middle">PaintSurfaceView</text>
+    <rect class="d-box b" x="740" y="270" width="140" height="62" rx="10"/><text class="d-t b" x="810" y="296" text-anchor="middle">Shader</text><text class="d-t s" x="810" y="314" text-anchor="middle">Pintura húmeda</text>
+    <rect class="d-box y" x="200" y="270" width="150" height="62" rx="10"/><text class="d-t b" x="275" y="296" text-anchor="middle">Puntaje</text><text class="d-t s" x="275" y="314" text-anchor="middle">contadores (confirmada)</text>
+    <rect class="d-box" x="380" y="270" width="150" height="62" rx="10"/><text class="d-t b" x="455" y="296" text-anchor="middle">Boost</text><text class="d-t s" x="455" y="314" text-anchor="middle">celda bajo el auto</text>
+    <path class="d-l" d="M635 226 V266" marker-end="url(#a2)"/><path class="d-l" d="M710 301 H736" marker-end="url(#a2)"/>
+    <path class="d-l" d="M560 226 L470 266" marker-end="url(#a2)"/><path class="d-l" d="M420 226 L300 266" marker-end="url(#a2)"/>
+  </svg></div>
+  <ol class="steps">
+    <li><b>El Master ya conoce la posición de todos los autos</b>, porque le llega por la sincronización del movimiento. Pintar no agrega ningún mensaje del cliente al Master.</li>
+    <li><b>Cada frame toma el tramo que recorrió cada caño de escape</b> desde el frame anterior y calcula el ancho según la velocidad y el drift.</li>
+    <li><b>Rasteriza el tramo:</b> marca las celdas cuyo centro queda a menos de medio ancho del segmento.</li>
+    <li><b>Escribe esas celdas en la grilla oficial</b>, que actualiza los contadores de puntaje y anota el cambio para el próximo envío.</li>
+    <li><b>Cada 100 ms manda un PaintDelta</b> con las celdas que cambiaron, agrupadas por jugador.</li>
+    <li><b>Mientras tanto, cada cliente predice su propio auto</b> y pinta al instante en la grilla que se ve.</li>
+    <li><b>Al llegar el PaintDelta</b>, lo confirmado pisa lo predicho. Lo que el Master no confirma vuelve atrás a los 1,5 s.</li>
+    <li><b>La grilla que se ve se vuelca a una textura</b> de un pixel por celda, y el shader la dibuja como pintura húmeda con bordes redondeados.</li>
+  </ol>
+
+  <h3>Spatial partitioning o texture painting: usamos las dos</h3>
+  <p>En el GDD planteamos dos opciones. La primera era saber en qué celda está cada auto con <b>spatial partitioning</b> (una grilla de celdas). La segunda era pintar directamente una <b>textura</b> y que el Master aplique los cambios sobre ella.</p>
+  <div class="box decision"><div class="t">Decisión</div><p>Usamos las dos, cada una para lo que hace bien. La <b>grilla decide</b> de quién es cada celda y la <b>textura solo la muestra</b>. Nada de la lógica (puntaje, boost, red) lee pixeles. Leer pixeles de la GPU es lento, depende de la resolución y del filtrado, y no se puede mandar por red de forma barata. Un arreglo de bytes, en cambio, se consulta en O(1), se compara igual en todas las máquinas y se manda celda por celda.</p></div>
+  <p>La grilla es un <b>spatial partitioning uniforme</b>: el espacio se divide en celdas iguales de 1 x 1 m y la celda de una posición se calcula con una cuenta, sin recorrer nada. No hace falta un quadtree ni un octree porque la arena es plana, de tamaño fijo, y la densidad de lo que guardamos (pintura) es pareja en todo el mapa.</p>
+
+  <h3>La grilla: PaintGrid</h3>
+  <p>La arena mide 128 x 128 m: son 16.384 celdas. Cada celda guarda dos cosas en dos arreglos paralelos: el equipo (un byte: 0 vacío, 1 Equipo A, 2 Equipo B) y el ActorNumber de quien la pintó.</p>
+  <pre data-file="Assets/Scripts/Gameplay/Paint/PaintGrid.cs" data-start="25" data-nolines data-fn="campos y TryGetIndex">
+    public sealed class PaintGrid : IPaintSurfaceQuery
+    {
+        public const int Size = MatchRules.ArenaSize;
+        public const int CellCount = Size * Size;
+        /// &lt;summary&gt;Coordenada de mundo del borde de la grilla en X y Z: la arena va de -64 a 64 m.&lt;/summary&gt;
+        public const float Origin = -Size * 0.5f;
+        public const int NoOwner = 0;
+
+        readonly byte[] _teams = new byte[CellCount];
+        readonly int[] _owners = new int[CellCount];
+        readonly Dictionary&lt;int, PlayerPaintCount&gt; _players = new Dictionary&lt;int, PlayerPaintCount&gt;();
+
+        public int CountA { get; private set; }
+        public int CountB { get; private set; }
+
+        public static bool TryGetIndex(Vector3 worldPosition, out int index)
+        {
+            int x = Mathf.FloorToInt(worldPosition.x - Origin);
+            int z = Mathf.FloorToInt(worldPosition.z - Origin);
+            if (x &lt; 0 || z &lt; 0 || x &gt;= Size || z &gt;= Size)
+            {
+                index = -1;
+                return false;
+            }
+            index = z * Size + x;
+            return true;
+        }</pre>
+  <p>De posición a celda es sumarle 64 a X y a Z, redondear para abajo y aplanar a un índice con <code>z · 128 + x</code>. En memoria la grilla entera ocupa 16 KB de equipos y 64 KB de dueños.</p>
+  <div class="lab" data-lab="grid"><header><span class="tag">LAB 1</span><h4>De una posición a una celda</h4></header><div class="body">
+    <p class="goal">Pasá el mouse por la arena para ver la cuenta de <code>TryGetIndex</code>. Hacé clic y arrastrá para pintar celdas: es lo que guarda el arreglo <code>_teams</code>.</p>
+    <div class="ask"><b>Probá</b>¿Qué índice tiene la celda del centro de la arena? ¿Y la de la esquina (64, 64)? Fijate que el índice nunca pasa de 16.383, que entra en un <code>ushort</code> de 2 bytes: por eso el PaintDelta manda 2 bytes por celda.</div>
+  </div></div>
+
+  <h3>Pintar una celda y llevar el puntaje en el mismo paso</h3>
+  <pre data-file="Assets/Scripts/Gameplay/Paint/PaintGrid.cs" data-start="76" data-fn="Paint">
+        public bool Paint(int index, byte team, int ownerActorId)
+        {
+            if ((uint)index &gt;= CellCount || team == TeamId.None) return false;
+
+            byte previousTeam = _teams[index];
+            if (previousTeam == team) return false;
+
+            int previousOwner = _owners[index];
+            if (previousTeam != TeamId.None) AddStanding(previousOwner, -1, 0);
+            AddStanding(ownerActorId, 1, previousTeam != TeamId.None ? 1 : 0);
+
+            AddTeamCount(previousTeam, -1);
+            AddTeamCount(team, 1);
+
+            _teams[index] = team;
+            _owners[index] = ownerActorId;
+            CellChanged?.Invoke(index, team);
+            return true;
+        }</pre>
+  <ul>
+    <li><b>Repintar el color del propio equipo no hace nada</b> (ni siquiera cambia el dueño), así los compañeros no se roban puntos.</li>
+    <li><b>Pintar sobre el rival</b> le resta una celda en pie al dueño anterior, le suma una a quien pinta y le cuenta un robo.</li>
+    <li><b>Los contadores por equipo</b> (<code>CountA</code>, <code>CountB</code>) se actualizan en el mismo paso. Por eso el puntaje <b>nunca recorre las 16.384 celdas</b>: cuesta lo mismo con la arena vacía que llena.</li>
+  </ul>
+
+  <h3>Cada frame: el tramo de cada caño de escape</h3>
+  <p><code>PaintSystem.Sample</code> corre una vez por auto y por frame. En el Master procesa todos los autos; en los demás clientes, solo el propio (para la predicción).</p>
+  <pre data-file="Assets/Scripts/Gameplay/Paint/PaintSystem.cs" data-start="275" data-fn="Sample" data-hl="277,286,288,291,296,297,298,309,310,311">
+        void Sample(TrackedCar tracked)
+        {
+            if (!IsAuthority &amp;&amp; !tracked.IsLocal) return;
+
+            byte team = tracked.TeamColor != null ? tracked.TeamColor.Team : TeamId.None;
+            CarController car = tracked.Car;
+            float width = 0f;
+            if (team != TeamId.None &amp;&amp; car.Stats != null)
+            {
+                bool drifting = tracked.IsLocal
+                    ? car.StatusEffects.IsDrifting
+                    : PaintRules.LooksLikeDrift(car.Velocity, car.transform.forward, car.Stats.DriftMinSpeed);
+                bool stunned = IsStunned(tracked);
+                width = PaintRules.WidthFor(car.Speed * 3.6f, drifting, stunned);
+            }
+
+            float maxStep = MaxSegmentLength(car);
+            _cells.Clear();
+            for (int i = 0; i &lt; tracked.Exhausts.Length; i++)
+            {
+                Vector3 position = tracked.Exhausts[i].position;
+                if (tracked.HasLast &amp;&amp; width &gt; 0f
+                    &amp;&amp; (position - tracked.Last[i]).sqrMagnitude &lt; maxStep * maxStep
+                    &amp;&amp; IsNearGround(position))
+                {
+                    PaintRasterizer.Rasterize(tracked.Last[i], position, width, _cells);
+                }
+                tracked.Last[i] = position;
+            }
+            tracked.HasLast = true;
+
+            foreach (int cell in _cells)
+            {
+                // Lo que acaba de pintar una explosión tiene prioridad sobre los rastros por un rato.
+                if (IsProtected(cell) || (_rings != null &amp;&amp; _rings.Blocks(cell, 1))) continue;
+                if (IsAuthority) PaintConfirmed(cell, team, tracked.Owner);
+                else Predict(cell, team);
+            }
+        }</pre>
+  <p>El ancho sale de una función pura, igual en todas las máquinas:</p>
+  <pre data-file="Assets/Scripts/Gameplay/Paint/PaintRasterizer.cs" data-start="28" data-fn="PaintRules.WidthFor">
+        public static float WidthFor(float speedKmh, bool drifting, bool stunned)
+        {
+            if (stunned || speedKmh &lt; MinPaintSpeedKmh) return 0f;
+            if (drifting || speedKmh &gt; LargeTierSpeedKmh) return LargeWidth;
+            if (speedKmh &gt; MediumTierSpeedKmh) return MediumWidth;
+            return SmallWidth;
+        }</pre>
+  <h4>Cuándo no se pinta un tramo</h4>
+  <div class="tablewrap"><table>
+    <thead><tr><th>Caso</th><th>Cómo se detecta</th><th>Por qué importa</th></tr></thead>
+    <tbody>
+      <tr><td>Quieto</td><td>Menos de 0,5 km/h</td><td>Un auto parado no pinta.</td></tr>
+      <tr><td>En el aire</td><td><code>IsNearGround</code>: raycast hacia abajo, el caño a más de 0,9 m del piso (ignora colliders con Rigidbody, o sea, otros autos)</td><td>Saltar una rampa no pinta lo que hay debajo.</td></tr>
+      <tr><td>Aturdido</td><td>Stun propio, o en el Master la hora de stun anotada al recibir el impacto</td><td>El stun es un castigo: no pinta por 2 s.</td></tr>
+      <tr><td>Tramo imposible</td><td><code>MaxSegmentLength</code>: más largo de lo que el auto recorre en un frame a su velocidad máxima, con margen</td><td>Un salto de posición por lag, reaparición o datos falsos no dibuja una línea a través del mapa.</td></tr>
+      <tr><td>Teletransporte</td><td>El evento <code>Teleported</code> del auto pone <code>HasLast = false</code></td><td>No se une la posición vieja con la nueva.</td></tr>
+    </tbody>
+  </table></div>
+  <div class="box mejora"><div class="t">Mejora propia · conciliación del lado del Master</div><p>La clase de Lag proponía que el servidor guarde un historial y corrija a un jugador si entre dos pulsos se desplazó más de lo permitido. El filtro de tramo imposible es esa misma idea aplicada a la pintura: el Master no corrige la posición del auto (es de su dueño), pero se niega a pintar un tramo que físicamente no pudo pasar. Un cliente que se teletransporta con un cheat se mueve, pero no pinta.</p></div>
+
+  <h3>Rasterizar el tramo</h3>
+  <p>Rasterizar es pasar una forma continua (el tramo con su ancho, que es una cápsula) a celdas discretas. El algoritmo recorre solo el rectángulo que contiene al tramo más el radio, y para cada celda mide la distancia de su centro al segmento:</p>
+  <pre data-file="Assets/Scripts/Gameplay/Paint/PaintRasterizer.cs" data-start="53" data-fn="PaintRasterizer.Rasterize">
+        public static void Rasterize(Vector3 from, Vector3 to, float width, List&lt;int&gt; cells)
+        {
+            if (width &lt;= 0f) return;
+
+            float radius = width * 0.5f;
+            var a = new Vector2(from.x, from.z);
+            var b = new Vector2(to.x, to.z);
+
+            int minX = Mathf.Max(0, Mathf.FloorToInt(Mathf.Min(a.x, b.x) - radius - PaintGrid.Origin));
+            int maxX = Mathf.Min(PaintGrid.Size - 1, Mathf.FloorToInt(Mathf.Max(a.x, b.x) + radius - PaintGrid.Origin));
+            int minZ = Mathf.Max(0, Mathf.FloorToInt(Mathf.Min(a.y, b.y) - radius - PaintGrid.Origin));
+            int maxZ = Mathf.Min(PaintGrid.Size - 1, Mathf.FloorToInt(Mathf.Max(a.y, b.y) + radius - PaintGrid.Origin));
+            if (minX &gt; maxX || minZ &gt; maxZ) return;
+
+            Vector2 ab = b - a;
+            float lengthSq = ab.sqrMagnitude;
+            float radiusSq = radius * radius;
+
+            for (int z = minZ; z &lt;= maxZ; z++)
+            {
+                for (int x = minX; x &lt;= maxX; x++)
+                {
+                    var center = new Vector2(x + PaintGrid.Origin + 0.5f, z + PaintGrid.Origin + 0.5f);
+                    float t = lengthSq &gt; 0f ? Mathf.Clamp01(Vector2.Dot(center - a, ab) / lengthSq) : 0f;
+                    Vector2 closest = a + ab * t;
+                    if ((center - closest).sqrMagnitude &lt;= radiusSq)
+                        cells.Add(PaintGrid.IndexOf(x, z));
+                }
+            }
+        }</pre>
+  <p><code>t</code> es la proyección del centro sobre el segmento, recortada entre 0 y 1; <code>closest</code> es el punto del segmento más cercano. Se comparan distancias al cuadrado para no calcular raíces. Como solo usa sumas y productos en orden fijo, la misma entrada da las mismas celdas en todos los clientes: eso hace que la predicción de un cliente y la grilla del Master coincidan casi siempre.</p>
+  <div class="lab" data-lab="raster"><header><span class="tag">LAB 2</span><h4>Del tramo a las celdas</h4></header><div class="body">
+    <p class="goal">Arrastrá los puntos A (posición del caño en el frame anterior) y B (posición actual). Cambiá la velocidad y el drift para ver cómo <code>WidthFor</code> cambia el ancho, y cuántos bytes ocupa el tramo en el PaintDelta.</p>
+    <div class="ask"><b>Probá</b>Activá “Validar como tramo de un frame” y estirá el tramo: a partir de ~1,6 m el Master lo descarta, porque a 120 km/h y 60 fps un auto no recorre tanto en un frame.</div>
+  </div></div>
+
+  <h3>El drift de los demás se deduce</h3>
+  <p>El estado de drift no viaja por red. El auto local sabe si está derrapando, pero el Master necesita saberlo de los autos ajenos para elegir el ancho grande. Lo deduce con la velocidad y la orientación que ya recibe: si el auto avanza de costado, con más de 18° entre la trompa y la dirección del movimiento, está derrapando.</p>
+  <pre data-file="Assets/Scripts/Gameplay/Paint/PaintRasterizer.cs" data-start="37" data-fn="PaintRules.LooksLikeDrift">
+        public static bool LooksLikeDrift(Vector3 velocity, Vector3 forward, float minSpeed)
+        {
+            velocity.y = 0f;
+            forward.y = 0f;
+            if (velocity.magnitude &lt; minSpeed || forward.sqrMagnitude &lt; 0.0001f) return false;
+            return Vector3.Angle(velocity, forward) &gt; DriftSlipAngle &amp;&amp; Vector3.Dot(velocity, forward) &gt; 0f;
+        }</pre>
+
+  <h3>Dos grillas por cliente: predicción y reconciliación</h3>
+  <div class="box teoria"><div class="t">En la materia · JenR-Red-Lag</div><p>Las técnicas del lado del cliente hacen que el jugador controle su personaje como offline y que la red comunique el estado después. La <b>conciliación</b> compara estados y decide qué autoridad tiene razón cuando hay una diferencia.</p></div>
+  <p>Si el cliente esperara al Master, vería su propia pintura con un retraso de una ida y vuelta más el lote de 100 ms. Para que eso no pase, cada cliente lleva <b>dos versiones</b> de la grilla:</p>
+  <div class="cards">
+    <div class="card"><div class="h">Grilla confirmada</div><p>La oficial, una <code>PaintGrid</code>. En los clientes solo se escribe con lo que manda el Master. Es la única que suma puntos.</p></div>
+    <div class="card"><div class="h">Grilla que se ve</div><p>Un arreglo <code>_display</code>: la confirmada más lo que el jugador predice con su propio auto. Es la que se dibuja y la que usa el boost.</p></div>
+  </div>
+  <pre data-file="Assets/Scripts/Gameplay/Paint/PaintSystem.cs" data-start="442" data-fn="Predict y ExpirePredictions">
+        void Predict(int cell, byte team)
+        {
+            if (_display[cell] == team) return;
+
+            _predicted[cell] = Time.time;
+            SetDisplay(cell, team);
+        }
+
+        void ExpirePredictions()
+        {
+            if (_predicted.Count == 0) return;
+
+            float limit = Time.time - _predictionTimeout;
+            _expired.Clear();
+            foreach (KeyValuePair&lt;int, float&gt; pair in _predicted)
+                if (pair.Value &lt; limit) _expired.Add(pair.Key);
+
+            foreach (int cell in _expired)
+            {
+                _predicted.Remove(cell);
+                SetDisplay(cell, _confirmed.GetTeam(cell));
+            }
+        }</pre>
+  <pre data-file="Assets/Scripts/Gameplay/Paint/PaintSystem.cs" data-start="403" data-fn="OnPaintDelta (reconciliación)" data-hl="412,414,415">
+        void OnPaintDelta(PaintDelta delta)
+        {
+            if (IsAuthority) return;
+
+            foreach (PaintStroke stroke in delta.Strokes)
+            {
+                foreach (ushort cell in stroke.Cells)
+                {
+                    if (cell &gt;= PaintGrid.CellCount) continue;
+                    _confirmed.Paint(cell, stroke.Team, stroke.ActorId);
+                    // También cuando no cambió: lo predicho queda confirmado.
+                    _predicted.Remove(cell);
+                    SetDisplay(cell, _confirmed.GetTeam(cell));
+                }
+            }
+        }</pre>
+  <ul>
+    <li><b>Lo confirmado siempre pisa lo predicho.</b> Al llegar una celda en el PaintDelta, se escribe en la confirmada, se borra de las predicciones y se muestra el color oficial.</li>
+    <li><b>Lo que el Master no confirma vence:</b> cada 0,25 s se revisan las predicciones, y las que tienen más de 1,5 s vuelven al color confirmado.</li>
+    <li><b>Una explosión</b> borra las predicciones de su zona: ahí se ve lo que decidió el Master.</li>
+    <li><b>Un PaintSnapshot</b> borra todas las predicciones.</li>
+  </ul>
+  <div class="diagram" data-seq='{"p":["Cliente dueño","Master","Resto de clientes"],"c":["a","m",""],"m":[[0,0,"Predict: pinta al instante en la grilla que se ve"],[0,1,"posición y velocidad (OnPhotonSerializeView)","u"],[0,2,"posición y velocidad","u"],[1,1,"Sample + Rasterize → grilla oficial"],["loop","Cada 100 ms, si hubo cambios"],[1,0,"PaintDelta (celdas por jugador)"],[1,2,"PaintDelta"],["end"],[0,0,"lo confirmado pisa lo predicho"],[2,2,"aplica el delta y actualiza la textura"]]}' data-title="Predicción y confirmación de la pintura"></div>
+  <div class="lab" data-lab="predict"><header><span class="tag">LAB 3</span><h4>Predicción y reconciliación en el tiempo</h4></header><div class="body">
+    <p class="goal">El auto pinta una fila de celdas. Las rayadas son predichas; se vuelven llenas cuando llega el PaintDelta. Subí el ping y la cantidad de celdas en las que el Master ve otra cosa.</p>
+    <div class="ask"><b>Probá</b>Apagá la predicción con 300 ms de ping: la pintura propia aparece tarde, detrás del auto. Con la predicción prendida aparece pegada al auto, y las celdas que el Master no confirma se revierten en rojo a los 1,5 s.</div>
+  </div></div>
+  <div class="box ojo"><div class="t">Ojo · cuándo una celda predicha cambia de color</div><p>Pasa cuando el Master ve el auto un poco corrido (llega con 100 ms de interpolación) o cuando un rival pintó la misma celda después. Es el precio de la respuesta instantánea en el trilema: preferimos que el jugador vea su pintura al instante y que muy de vez en cuando una celda del borde cambie.</p></div>
+
+  <h3>PaintDelta: el lote de cada 100 ms</h3>
+  <div class="box teoria"><div class="t">En la materia · JenR-Sync2</div><p>Mandar solo lo que cambió se llama <b>compresión delta</b> o delta sync. Se puede decidir cuándo enviar por tiempo, por cambios o con máscaras.</p></div>
+  <p>El Master no manda cada celda apenas la pinta. <code>PaintConfirmed</code> la agrega a un lote agrupado por jugador, y cada 100 ms <code>FlushDelta</code> manda lo acumulado como un solo evento confiable:</p>
+  <pre data-file="Assets/Scripts/Gameplay/Paint/PaintSystem.cs" data-start="352" data-nolines data-fn="PaintConfirmed y FlushDelta">
+        void PaintConfirmed(int cell, byte team, int owner)
+        {
+            if (!_confirmed.Paint(cell, team, owner)) return;
+
+            // Si otro jugador ya había pintado la celda en este envío, gana la última escritura.
+            if (_pendingOwner.TryGetValue(cell, out int previous))
+            {
+                if (previous == owner) return;
+                _pending[previous].Cells.Remove((ushort)cell);
+            }
+            _pendingOwner[cell] = owner;
+
+            if (!_pending.TryGetValue(owner, out PaintStroke stroke))
+            {
+                stroke = new PaintStroke { ActorId = owner };
+                _pending[owner] = stroke;
+            }
+            stroke.Team = team;
+            stroke.Cells.Add((ushort)cell);
+        }
+
+        void FlushDelta()
+        {
+            if (_pending.Count == 0) return;
+
+            if (_online)
+            {
+                var delta = new PaintDelta { Sequence = _sequence++ };
+                delta.Strokes.AddRange(_pending.Values);
+                _mediator.SendPaintDelta(delta);
+            }
+
+            // Se crean listas nuevas en el próximo envío: las de este ya quedaron en el mensaje.
+            _pending.Clear();
+            _pendingOwner.Clear();
+        }</pre>
+  <ul>
+    <li><b>Solo si hubo cambios:</b> con todos quietos no sale ningún mensaje.</li>
+    <li><b>Concurrencia sobre una celda:</b> si dos autos pisan la misma celda dentro de un mismo lote, el Master la saca del primero y la deja en el segundo. Gana la última escritura, procesada en un solo lugar y en un solo orden.</li>
+    <li><b>Agrupado por jugador:</b> el ActorNumber y el equipo van una vez por jugador, no una vez por celda. De ahí salen los dueños y los contadores en cada cliente.</li>
+    <li><b>Fin de ronda:</b> <code>CompleteRound</code> pinta el último tramo de cada auto y manda lo pendiente sin esperar los 100 ms, así el puntaje final incluye todo.</li>
+  </ul>
+
+  <h3>Custom package: PaintDelta en binario</h3>
+  <div class="box teoria"><div class="t">En la materia · JenR-Sync2 · Custome Package</div><p>Photon solo serializa tipos simples. Para mandar una clase propia hay que registrarla con <code>PhotonPeer.RegisterType</code>, que recibe el tipo, una etiqueta de un byte y los métodos de serialización y deserialización. Es crítico respetar el orden de los campos en los dos métodos. También se puede usar <code>BinaryWriter</code> o <code>BitConverter</code>.</p></div>
+  <p>Registramos dos tipos, <code>PaintDelta</code> (etiqueta <code>'d'</code>) y <code>PaintSnapshot</code> (<code>'s'</code>). Las etiquetas no chocan con las que usa Photon (W, V, Q, P). El registro pasa por las capas: Red pide registrar un tipo y Transporte llama a Photon.</p>
+  <pre data-file="Assets/Scripts/Network/NetworkManager.cs" data-start="100" data-fn="constructor">
+            _provider.RegisterCustomType(typeof(PaintDelta), NetTypeCodes.PaintDelta,
+                value =&gt; PaintCodec.EncodeDelta((PaintDelta)value), data =&gt; PaintCodec.DecodeDelta(data));
+            _provider.RegisterCustomType(typeof(PaintSnapshot), NetTypeCodes.PaintSnapshot,
+                value =&gt; PaintCodec.EncodeSnapshot((PaintSnapshot)value), data =&gt; PaintCodec.DecodeSnapshot(data));</pre>
+  <pre data-file="Assets/Scripts/Gameplay/Paint/PaintMessages.cs" data-start="52" data-fn="PaintCodec.EncodeDelta">
+        public static byte[] EncodeDelta(PaintDelta delta)
+        {
+            using (var stream = new MemoryStream(64))
+            using (var writer = new BinaryWriter(stream))
+            {
+                writer.Write(delta.Sequence);
+                int strokes = 0;
+                foreach (PaintStroke stroke in delta.Strokes)
+                    if (stroke.Cells.Count &gt; 0) strokes++;
+                writer.Write((byte)Math.Min(strokes, byte.MaxValue));
+
+                int written = 0;
+                foreach (PaintStroke stroke in delta.Strokes)
+                {
+                    if (stroke.Cells.Count == 0 || written == byte.MaxValue) continue;
+                    written++;
+                    writer.Write(stroke.ActorId);
+                    writer.Write(stroke.Team);
+                    writer.Write((ushort)stroke.Cells.Count);
+                    foreach (ushort cell in stroke.Cells) writer.Write(cell);
+                }
+                return stream.ToArray();
+            }
+        }</pre>
+  <div class="tablewrap"><table>
+    <thead><tr><th>Campo</th><th>Tipo</th><th>Bytes</th></tr></thead>
+    <tbody>
+      <tr><td>Secuencia</td><td>ushort</td><td>2</td></tr>
+      <tr><td>Cantidad de jugadores en el lote</td><td>byte</td><td>1</td></tr>
+      <tr><td>Por jugador: ActorNumber</td><td>int</td><td>4</td></tr>
+      <tr><td>Por jugador: equipo</td><td>byte</td><td>1</td></tr>
+      <tr><td>Por jugador: cantidad de celdas</td><td>ushort</td><td>2</td></tr>
+      <tr><td>Por celda: índice</td><td>ushort</td><td>2</td></tr>
+    </tbody>
+  </table></div>
+  <p>El decodificador lee los mismos campos en el mismo orden con <code>BinaryReader</code>. Una celda pesa 2 bytes. Si mandáramos su posición como <code>Vector3</code> serían 12 bytes, más el equipo y el dueño de cada una.</p>
+
+  <h3>PaintSnapshot: la grilla entera en pocos KB</h3>
+  <p>Quien entra a una partida empezada, o vuelve de un corte, no tiene los PaintDelta anteriores. Al empezar la escena (y al reconectarse) manda el evento 9 <code>PaintSnapshotRequest</code>, y el Master le contesta solo a él con la grilla completa. Mandar 16.384 bytes de equipos y 65.536 de dueños sería mucho, así que el snapshot se comprime en tres partes:</p>
+  <ol class="steps">
+    <li><b>Equipos en 2 bits.</b> Un equipo vale 0, 1 o 2: entra en 2 bits. Cuatro celdas por byte: 16.384 celdas en 4.096 bytes.</li>
+    <li><b>RLE sobre esos 4 KB.</b> La pintura viene en manchas, así que hay muchos bytes iguales seguidos. Se guardan pares (cantidad, valor). Si el RLE no achica, se manda sin comprimir: nunca pasa de 4 KB.</li>
+    <li><b>Dueños como corridas</b> de (ActorNumber, largo), y al final los contadores de cada jugador (celdas en pie y robos).</li>
+  </ol>
+  <pre data-file="Assets/Scripts/Gameplay/Paint/PaintMessages.cs" data-start="186" data-nolines data-fn="PackTeams y RunLengthEncode">
+        static byte[] PackTeams(byte[] teams)
+        {
+            var packed = new byte[PackedTeamBytes];
+            for (int i = 0; i &lt; PaintGrid.CellCount; i++)
+                packed[i &gt;&gt; 2] |= (byte)((teams[i] &amp; 0x3) &lt;&lt; ((i &amp; 3) * 2));
+            return packed;
+        }
+        // ...
+        /// &lt;summary&gt;Pares (cantidad, valor) con cantidades de 1 a 255.&lt;/summary&gt;
+        static byte[] RunLengthEncode(byte[] data)
+        {
+            var output = new List&lt;byte&gt;(64);
+            int i = 0;
+            while (i &lt; data.Length)
+            {
+                byte value = data[i];
+                int run = 1;
+                while (i + run &lt; data.Length &amp;&amp; data[i + run] == value &amp;&amp; run &lt; byte.MaxValue) run++;
+                output.Add((byte)run);
+                output.Add(value);
+                i += run;
+            }
+            return output.ToArray();
+        }</pre>
+  <p><code>i &gt;&gt; 2</code> es dividir por 4 (en qué byte cae la celda) y <code>(i &amp; 3) * 2</code> es el desplazamiento dentro del byte (0, 2, 4 o 6 bits).</p>
+  <div class="box mejora"><div class="t">Mejora propia</div><p>El snapshot trae también los dueños y los contadores. Con eso, quien entra tarde no solo ve el piso: puede llevar el puntaje y, si el Master se va, puede asumir como Master nuevo sin recalcular nada.</p></div>
+  <div class="lab" data-lab="bytes"><header><span class="tag">LAB 4</span><h4>¿Cuánto pesa la pintura?</h4></header><div class="body">
+    <p class="goal">Elegí cuántos jugadores pintan y a qué velocidad para ver el tamaño del PaintDelta. Abajo, cuánto achica el RLE la grilla según qué tan pintada y qué tan mezclada esté (el cálculo empaqueta y comprime una grilla de prueba igual que <code>PaintCodec</code>).</p>
+    <div class="ask"><b>Probá</b>Con la pintura en manchas grandes (poca mezcla), el RLE deja la grilla en una fracción de los 4 KB. Con la pintura muy mezclada, el RLE deja de achicar y el código manda los 4 KB sin comprimir.</div>
+  </div></div>
+
+  <h3>La textura: un pixel por celda</h3>
+  <p><code>PaintSurfaceView</code> crea una textura de 128 x 128 pixeles, uno por celda, y la pone en el material del piso (y de las rampas). Escucha cada cambio de la grilla que se ve y actualiza el pixel correspondiente.</p>
+  <pre data-file="Assets/Scripts/Gameplay/Paint/PaintSurfaceView.cs" data-start="27" data-nolines data-fn="Awake, OnDisplayChanged y LateUpdate">
+        void Awake()
+        {
+            _texture = new Texture2D(PaintGrid.Size, PaintGrid.Size, TextureFormat.RGBA32, false)
+            {
+                name = "PaintSurface",
+                filterMode = FilterMode.Point,
+                wrapMode = TextureWrapMode.Clamp
+            };
+            _pixels = new Color32[PaintGrid.CellCount];
+            _texture.SetPixels32(_pixels);
+            _texture.Apply(false);
+            // ... colores del equipo según la paleta sorteada
+            var block = new MaterialPropertyBlock();
+            var meshRenderer = GetComponent&lt;MeshRenderer&gt;();
+            meshRenderer.GetPropertyBlock(block);
+            block.SetTexture(BaseMapId, _texture); // nombre de la textura principal en los shaders de URP.
+            block.SetTexture(MainTexId, _texture); // nombre en los shaders viejos (Built-in). El shader de la pintura no lo usa.
+            meshRenderer.SetPropertyBlock(block);
+        }
+
+        void OnDisplayChanged(int cell, byte team)
+        {
+            _pixels[cell] = ColorOf(team);
+            _dirty = true;
+        }
+
+        void LateUpdate()
+        {
+            if (!_dirty) return;
+            _dirty = false;
+            _texture.SetPixels32(_pixels);
+            _texture.Apply(false);
+        }</pre>
+  <ul>
+    <li><b>Point y sin mipmaps:</b> cada pixel es exactamente una celda, sin mezclarse con sus vecinos. El redondeo lo hace el shader.</li>
+    <li><b>Una subida a la GPU por frame como máximo:</b> aunque cambien cien celdas en un frame, se marca <code>_dirty</code> y la textura se sube una sola vez en <code>LateUpdate</code>.</li>
+    <li><b><abbr data-g="mpb">MaterialPropertyBlock</abbr>:</b> la textura se pasa al renderer sin crear una copia del material.</li>
+    <li><b>Los IDs:</b> <code>BaseMapId</code> y <code>MainTexId</code> son <code>Shader.PropertyToID("_BaseMap")</code> y <code>("_MainTex")</code>, calculados una vez. <code>_BaseMap</code> es el nombre de la textura principal en URP y es la que lee nuestro shader; <code>_MainTex</code> queda por compatibilidad.</li>
+    <li><b>Nunca viaja por red.</b> Cada cliente arma su textura con su propia grilla.</li>
+  </ul>
+
+  <h3>El shader: de pixeles cuadrados a charcos</h3>
+  <p>Con filtrado Point, la textura se vería como cuadrados de 1 m. El shader <code>DriftPaint/Pintura húmeda</code> la convierte en manchas con bordes redondeados y brillo húmedo, sin cambiar qué celda es de quién.</p>
+  <pre data-file="Assets/Art/Shaders/WetPaint.shader" data-start="31" data-fn="Vert y Frag (parte)">
+            Link Vert(Input v) {
+                Link o; o.world = TransformObjectToWorld(v.vertex.xyz);
+                o.world += TransformObjectToWorldNormal(v.normal)*.007;
+                o.clip = TransformWorldToHClip(o.world); o.uv=o.world.xz/128+.5; return o;
+            }
+            half4 Frag(Link i):SV_Target {
+                float2 p=i.uv*128;
+                float waves=sin(p.x*4.8+p.y*2.1)+.46*sin(p.y*10.4-p.x*5.9)+.16*sin(p.x*32+p.y*14);
+                float2 q=p+float2(waves,.65*sin(p.y*6.2+p.x*3.8))*.16;
+                float2 f=frac(q-.5), base=floor(q-.5)+.5;
+                f=smoothstep(.16,.84,f);
+                half4 a=SAMPLE_TEXTURE2D(_BaseMap,sampler_BaseMap,base/128);
+                half4 b=SAMPLE_TEXTURE2D(_BaseMap,sampler_BaseMap,(base+float2(1,0))/128);
+                half4 c=SAMPLE_TEXTURE2D(_BaseMap,sampler_BaseMap,(base+float2(0,1))/128);
+                half4 d=SAMPLE_TEXTURE2D(_BaseMap,sampler_BaseMap,(base+1)/128);
+                half4 mixInk=lerp(lerp(a,b,f.x),lerp(c,d,f.x),f.y);
+                clip(mixInk.a-.47);
+                // La cobertura redondea el menisco; cada celda conserva el pigmento de su dueño.
+                half4 ink=f.y&lt;.5 ? (f.x&lt;.5 ? a:b) : (f.x&lt;.5 ? c:d);</pre>
+  <ol class="steps">
+    <li><b>UV desde el mundo:</b> el vértice calcula <code>uv = world.xz / 128 + 0.5</code>. La misma cuenta que <code>TryGetIndex</code>, así cualquier malla (piso o rampa) encuentra su celda sin UVs propias. También se despega 7 mm del piso para no pelear con él (z-fighting).</li>
+    <li><b>Ondas:</b> se suman senos a la coordenada para que los bordes no sean rectos.</li>
+    <li><b>Interpolación suavizada a mano:</b> se leen las cuatro celdas vecinas y se mezcla su alfa con <code>smoothstep(.16, .84, ...)</code>, que deja el centro de cada celda sólido y redondea solo las transiciones.</li>
+    <li><b>Corte por alfa:</b> <code>clip(alpha − 0.47)</code> descarta lo que queda afuera. El resultado son esquinas redondeadas y charcos que se unen cuando hay celdas vecinas pintadas.</li>
+    <li><b>Color sin mezclar:</b> el color sale de la celda más cercana, así una mancha cian al lado de una naranja no forma un color intermedio.</li>
+    <li><b>Terminación:</b> borde más claro (menisco), brillo especular, sombras y oclusión de URP sobre la pintura, y una trama de puntos de impresión (estilo cómic).</li>
+    <li><b><abbr data-g="stencil">Stencil</abbr> Ref 1:</b> la pintura marca sus pixeles en el stencil para que otros efectos sepan dónde hay pintura.</li>
+  </ol>
+  <div class="lab" data-lab="shader"><header><span class="tag">LAB 5</span><h4>Del pixel al charco</h4></header><div class="body">
+    <p class="goal">Esta es una reimplementación del fragment shader en JavaScript sobre una porción de 12 x 7 celdas. Cambiá entre la textura cruda y el shader, y hacé clic en las celdas para pintarlas.</p>
+    <div class="ask"><b>Probá</b>Pintá dos celdas en diagonal: con la textura cruda se tocan solo en una esquina; con el shader, el umbral de 0,47 decide si forman un puente o quedan separadas.</div>
+  </div></div>
+  <figure><img src="assets/img/comparacion.jpg" alt="Comparación entre capturas de referencia y la versión en Unity con la pintura en el piso"><figcaption><b>La pintura en el juego.</b> Arriba, una persecución: la pintura de cada equipo se ve como manchas con borde claro, no como cuadrados.</figcaption></figure>
+
+  <h3>Boost: andar sobre pintura propia</h3>
+  <p>Andar sobre pintura del propio equipo acelera más rápido (multiplicador 1,5 por defecto, sin superar la velocidad máxima). El sensor del auto consulta la celda que tiene debajo en la <b>grilla que se ve</b>:</p>
+  <pre data-file="Assets/Scripts/Gameplay/Cars/Locomotion/CarGroundSensor.cs" data-start="159">
+            _paintSampled = _sample.HasValidWheelSupport &amp;&amp; _paintQuery != null &amp;&amp; _team != 0 &amp;&amp; _paintQuery.GetTeamAt(position) == _team;</pre>
+  <div class="box decision"><div class="t">Decisión</div><p>El boost usa la grilla que se ve (con lo predicho) y no la confirmada. Si usara la confirmada, el auto recién aceleraría 100 a 300 ms después de pasar por su propia pintura. El movimiento es del dueño, así que no hay nada que validar del lado del Master.</p></div>
+
+  <h3>Prioridades: explosiones y aros</h3>
+  <ul>
+    <li><b>Explosiones</b> <a class="chip" href="#mapa" data-sys="PIN-09">PIN-09</a>: el impacto de un proyectil (5 x 5) o de un barril pinta un cuadrado con <code>PaintArea</code>, que pisa cualquier pintura. Esas celdas quedan protegidas un rato (<code>_protectedUntil</code>): los rastros de los autos no las tapan. Cada cliente arma la misma protección al recibir el impacto, así su predicción tampoco la tapa.</li>
+    <li><b>Aros</b>: mientras giran, sus celdas tienen prioridad sobre rastros y explosiones (<code>PaintRingSystem.Blocks</code>). Pintan con un dueño especial por equipo (<code>RingOwner</code>), y el crédito va aparte a los pilotos que cargaron el aro.</li>
+  </ul>
+
+  <h3>Qué pasa si se va el Master</h3>
+  <p>Todos los clientes llevan la grilla confirmada, los dueños y los contadores al día con los PaintDelta. Cuando Photon elige un Master nuevo, <code>IsAuthority</code> pasa a ser verdadero en ese cliente: desde el frame siguiente empieza a rasterizar todos los autos y a mandar PaintDelta, usando su grilla confirmada como la oficial. Lo único que se pierde son las celdas que el Master anterior pintó en su último lote sin llegar a mandarlo (menos de 100 ms).</p>
+  <div class="box recordar"><div class="t">Para recordar</div><p>Grilla para la lógica, textura para la vista. El Master pinta con las posiciones que ya recibe, así que pintar no agrega mensajes del cliente. Dos grillas por cliente: la que se ve responde al instante y la confirmada manda. PaintDelta es delta sync binario cada 100 ms; PaintSnapshot es la grilla entera comprimida con 2 bits y RLE.</p></div>
+</section>

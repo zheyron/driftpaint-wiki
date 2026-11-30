@@ -1,0 +1,68 @@
+<section class="chapter" id="juego">
+  <p class="kicker">Diseño</p>
+  <h2 data-short="El juego">El juego en cinco minutos</h2>
+  <p class="lead">Driftpaint es un juego 3D de combate por equipos en el que cada jugador maneja un auto que pinta el piso al andar. Gana el equipo que tiene más celdas de su color cuando se termina el tiempo.</p>
+  <figure><img src="assets/img/impacto-directo.jpg" alt="Partida 1v1 en la arena: el HUD arriba con los porcentajes y el reloj, abajo el cooldown del disparo, los barriles y el velocímetro"><figcaption><b>Partida en Graffithasia.</b> Arriba, el porcentaje de cada equipo y el reloj. Abajo a la izquierda, el disparo (READY) y los barriles (x3). Encima del rival se ve su nickname con el color de su equipo. El borde naranja es el aviso de impacto directo.</figcaption></figure>
+
+  <h3>Loop de juego</h3>
+  <p>Dos equipos se enfrentan (1v1, 2v2 o NvN, hasta 8 jugadores por sala). El host elige la duración, de 2 a 5 minutos, y el mapa. Cuando termina el tiempo gana el equipo con más celdas pintadas. Si empatan exacto, se juega un desempate de 1 minuto sobre la misma grilla las veces que haga falta.</p>
+  <div class="cards">
+    <div class="card"><div class="h">Pintar</div><p>La pintura sale de los dos caños de escape. A más velocidad, trazo más ancho: 1 m, 2 m pasados los 40 km/h y 3 m pasados los 90 km/h o en drift.</p></div>
+    <div class="card"><div class="h">Disparar</div><p>Proyectil con cooldown de 5 s que pinta 5 x 5 m. Si pega directo aturde al rival 2 s; si lo roza con la zona, lo frena.</p></div>
+    <div class="card"><div class="h">Barriles</div><p>Se sueltan por detrás (3 al empezar, máximo 4). Si un rival lo pisa, explota con los mismos efectos que el disparo.</p></div>
+    <div class="card"><div class="h">Aros</div><p>Se cargan cruzándolos. Con las cargas completas giran 15 s y pintan en círculo hasta 15 m para el equipo que los activó.</p></div>
+  </div>
+  <figure><img src="assets/img/conduccion-tiers.jpg" alt="Cuatro capturas: auto quieto, a 55 km/h, derrapando a 85 km/h y a 120 km/h, con el chorro de pintura cada vez más ancho"><figcaption><b>Los anchos de pintura.</b> Quieto no pinta, a 55 km/h pinta 2 m, en drift siempre 3 m y a 120 km/h también 3 m. La regla está en <code>PaintRules.WidthFor</code> (ver <a href="#pintura">Pintura</a>).</figcaption></figure>
+
+  <h3>Controles</h3>
+  <div class="tablewrap"><table>
+    <thead><tr><th>Acción</th><th>Teclado y mouse</th><th>Joystick (Xbox)</th></tr></thead>
+    <tbody>
+      <tr><td>Acelerar / frenar y marcha atrás</td><td>W / S</td><td>RT / LT</td></tr>
+      <tr><td>Doblar</td><td>A y D</td><td>Stick izquierdo</td></tr>
+      <tr><td>Drift</td><td>Shift izquierdo (mantener)</td><td>RB (mantener)</td></tr>
+      <tr><td>Disparo</td><td>Clic izquierdo o Espacio</td><td>A</td></tr>
+      <tr><td>Barril</td><td>Clic derecho o E</td><td>B</td></tr>
+      <tr><td>Reubicar el auto</td><td>Mantener R 1 s</td><td>Mantener Y 1 s</td></tr>
+      <tr><td>Tabla de puntaje</td><td>Tab (mantener)</td><td>View (mantener)</td></tr>
+      <tr><td>Simulador de lag de Photon</td><td>F10</td><td>-</td></tr>
+    </tbody>
+  </table></div>
+
+  <h3>Pantallas y flujo</h3>
+  <p>Main Menu → Salas → Lobby → Pantalla de carga → Partida → Resultados → Lobby (revancha) o Main Menu. Cada pantalla depende de un estado de red: el capítulo <a href="#salas">Conexión, salas y lobby</a> cuenta cuál.</p>
+  <div class="gallery">
+    <figure><img src="assets/img/mock-salas.jpg" alt="Mockup de la pantalla de salas"><figcaption><b>Salas:</b> lista del lobby de Photon con búsqueda y creación.</figcaption></figure>
+    <figure><img src="assets/img/mock-lobby.jpg" alt="Mockup del lobby de la sala"><figcaption><b>Lobby:</b> equipos, auto, mapa, duración, chat y Listo.</figcaption></figure>
+    <figure><img src="assets/img/mock-autos.jpg" alt="Mockup del selector de autos"><figcaption><b>Selección de auto:</b> solo muestra los autos habilitados por Live Ops.</figcaption></figure>
+  </div>
+  <div class="gallery">
+    <figure><img src="assets/img/paso1.jpg" alt="Paso 1 de la pantalla de carga: pintar"><figcaption><b>Carga, paso 1:</b> pintá el piso con tu equipo.</figcaption></figure>
+    <figure><img src="assets/img/paso2.jpg" alt="Paso 2 de la pantalla de carga: el aro pintando en círculo"><figcaption><b>Paso 2:</b> cargá los aros para pintar en círculo.</figcaption></figure>
+    <figure><img src="assets/img/paso3.jpg" alt="Paso 3 de la pantalla de carga: ganar"><figcaption><b>Paso 3:</b> gana quien tenga más terreno.</figcaption></figure>
+  </div>
+
+  <h3>Autos y mapas</h3>
+  <p>Hay cinco autos (AE86, A_R7, CC96, Gc14 y RX7) y dos mapas (Graffithasia y Royal Drift Road). Qué autos y mapas se pueden elegir lo decide Live Ops sin publicar una versión nueva.</p>
+  <div class="gallery">
+    <figure><img src="assets/img/car-AE86.png" alt="Auto AE86"><figcaption>AE86</figcaption></figure>
+    <figure><img src="assets/img/car-RX7.png" alt="Auto RX7"><figcaption>RX7</figcaption></figure>
+    <figure><img src="assets/img/car-A_R7.png" alt="Auto A_R7"><figcaption>A_R7</figcaption></figure>
+    <figure><img src="assets/img/car-CC96.png" alt="Auto CC96"><figcaption>CC96</figcaption></figure>
+    <figure><img src="assets/img/car-Gc14.png" alt="Auto Gc14"><figcaption>Gc14</figcaption></figure>
+  </div>
+
+  <h3>Qué tiene que sincronizar este juego</h3>
+  <p>Usando el marco de análisis de la primera clase, Driftpaint es:</p>
+  <div class="tablewrap"><table>
+    <tbody>
+      <tr><th>Sincrónico o asincrónico</th><td>Sincrónico: todos juegan la misma partida al mismo tiempo.</td></tr>
+      <tr><th>Simétrico o asimétrico</th><td>Simétrico: todos los autos tienen las mismas reglas. El único rol especial es de red (el Master).</td></tr>
+      <tr><th>Jugadores por partida</th><td>De 1 a 8, en dos equipos.</td></tr>
+      <tr><th>Datos para el happy path</th><td>Posición y velocidad de cada auto, la grilla de pintura, disparos e impactos, barriles, estado de la partida y reloj, puntaje, equipos y la configuración de Live Ops.</td></tr>
+      <tr><th>Problemas esperables</th><td>Autos remotos que saltan, pintura que aparece tarde o distinta, disparos que pegan en una pantalla y en otra no, un host que se va y jugadores que se cortan.</td></tr>
+      <tr><th>Tecnologías</th><td>Unity, Photon PUN 2 sobre Photon Cloud, Unity Remote Config, Unity Localization y URP con shaders propios.</td></tr>
+    </tbody>
+  </table></div>
+  <div class="box recordar"><div class="t">Para recordar</div><p>La pintura es el corazón del juego y también lo más pesado de sincronizar: 16.384 celdas que cambian todo el tiempo. Por eso le dedicamos el capítulo más largo.</p></div>
+</section>

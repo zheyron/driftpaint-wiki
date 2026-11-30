@@ -1,0 +1,50 @@
+<section class="chapter" id="fundamentos">
+  <p class="kicker">Clases 01 y 02 · Protocolos y topología</p>
+  <h2 data-short="Fundamentos aplicados">Fundamentos de red aplicados a Driftpaint</h2>
+  <p class="lead">Antes de hablar de sistemas, conviene ubicar al juego en lo que vimos al principio de la cursada: qué topología usa, sobre qué protocolo viajan los datos y qué compromiso elegimos en el trilema del netcode.</p>
+
+  <h3>Topología: híbrida con un Master Client</h3>
+  <div class="box teoria"><div class="t">En la materia · JenR-3 Topología</div><p>Cliente-servidor centraliza el control (más seguro, pero con costo y dependencia del servidor). P2P no tiene jerarquía (barato y estable, pero vulnerable). La <b>híbrida</b> tiene un servidor con la última palabra y clientes que también se comunican. PUN usa una arquitectura híbrida: todos los mensajes pasan por los servidores de Photon, que hacen de relay.</p></div>
+  <p>Driftpaint no tiene un servidor propio con lógica de juego. Los mensajes pasan por Photon Cloud, y uno de los jugadores, el <abbr data-g="master">Master Client</abbr>, hace de autoridad para lo que no puede decidir cada uno por su cuenta. En la práctica quedó así:</p>
+  <div class="diagram"><svg viewBox="0 0 860 300" role="img" aria-label="Topología: tres clientes y el Master conectados al relay de Photon Cloud">
+    <rect class="d-box m" x="330" y="20" width="200" height="70" rx="14"/><text class="d-t b" x="430" y="50" text-anchor="middle">Photon Cloud</text><text class="d-t s" x="430" y="70" text-anchor="middle">relay de mensajes, salas, reloj</text>
+    <rect class="d-box y" x="40" y="190" width="180" height="80" rx="14"/><text class="d-t b" x="130" y="220" text-anchor="middle">Master Client</text><text class="d-t s" x="130" y="240" text-anchor="middle">juega y además es la</text><text class="d-t s" x="130" y="256" text-anchor="middle">autoridad de la partida</text>
+    <rect class="d-box a" x="250" y="190" width="170" height="80" rx="14"/><text class="d-t b" x="335" y="225" text-anchor="middle">Cliente 2</text><text class="d-t s" x="335" y="245" text-anchor="middle">dueño de su auto</text>
+    <rect class="d-box b" x="450" y="190" width="170" height="80" rx="14"/><text class="d-t b" x="535" y="225" text-anchor="middle">Cliente 3</text><text class="d-t s" x="535" y="245" text-anchor="middle">dueño de su auto</text>
+    <rect class="d-box" x="650" y="190" width="170" height="80" rx="14"/><text class="d-t b" x="735" y="225" text-anchor="middle">Cliente N</text><text class="d-t s" x="735" y="245" text-anchor="middle">hasta 8 por sala</text>
+    <path class="d-l" d="M130 190 L380 90"/><path class="d-l" d="M335 190 L410 90"/><path class="d-l" d="M535 190 L450 90"/><path class="d-l" d="M735 190 L480 90"/>
+    <text class="d-zt" x="640" y="130">TODO PASA POR EL RELAY</text>
+  </svg></div>
+  <div class="box decision"><div class="t">Decisión</div><p>Repartimos la autoridad por sistema, en vez de darle todo al Master. Cada auto lo simula su dueño (así maneja sin demora), y lo que necesita un árbitro neutral (la grilla de pintura, los impactos, los barriles, el reloj y el puntaje) lo decide el Master. La tabla completa está en <a href="#desconexiones">Autoridad y desconexiones</a>.</p></div>
+
+  <h3>Protocolo: confiable o no confiable</h3>
+  <div class="box teoria"><div class="t">En la materia · JenR-2 Protocolos</div><p><b>UDP</b> manda datagramas sin conexión, sin orden y sin confirmar que llegaron. <b>TCP</b> hace un handshake, garantiza orden y entrega, y corrige errores, a cambio de ser más pesado. La clase propuso decidir, caso por caso, qué conviene: por ejemplo, la posición de un NPC frente a un comercio entre jugadores.</p></div>
+  <p>Photon trabaja sobre UDP y agrega su propia capa de confiabilidad: cada mensaje se puede mandar como <abbr data-g="confiable">confiable</abbr> (se reenvía hasta que llega y respeta el orden, como TCP) o no confiable (como UDP puro). Nosotros aplicamos el mismo criterio que la clase:</p>
+  <div class="tablewrap"><table>
+    <thead><tr><th>Dato</th><th>Cómo viaja</th><th>Por qué</th></tr></thead>
+    <tbody>
+      <tr><td>Posición, rotación y velocidad del auto</td><td>No confiable, 20 veces por segundo</td><td>Es como la posición del NPC: si se pierde un paquete, el siguiente trae datos más nuevos. Reenviar uno viejo solo agregaría demora.</td></tr>
+      <tr><td>Celdas pintadas (PaintDelta)</td><td>Confiable, cada 100 ms</td><td>Si se pierde un lote, ese pedazo de piso quedaría de otro color para siempre y el puntaje no cerraría.</td></tr>
+      <tr><td>Disparos, impactos, barriles, pickups, chat</td><td>Confiable</td><td>Pasan una sola vez. Es el caso del comercio entre jugadores: no se puede perder.</td></tr>
+      <tr><td>Estado de la partida, reloj, puntaje, equipos</td><td>Room y Player Properties (confiables y guardadas en la sala)</td><td>Además de llegar, tienen que poder leerlas quien entra tarde o el Master nuevo.</td></tr>
+    </tbody>
+  </table></div>
+
+  <h3>Paquetes y ancho de banda</h3>
+  <div class="box teoria"><div class="t">En la materia · JenR-Red-Lag</div><p>El ancho de banda es un límite físico. <abbr data-g="serializationrate">SendRate y SerializationRate</abbr> definen cada cuánto PUN manda lo observado por las PhotonViews. Optimizar es no mandar datos innecesarios y bajar el volumen o la frecuencia cuando se puede.</p></div>
+  <p>Con esa idea armamos todo el tráfico de la pintura. La versión ingenua sería mandar cada celda que pinta cada auto apenas la pinta. Lo que hacemos es no mandar nada desde los clientes (el Master ya sabe dónde está cada auto) y que el Master junte las celdas en un lote cada 100 ms, con un formato binario propio de 2 bytes por celda. El detalle y los números están en <a href="#pintura">Pintura</a>.</p>
+
+  <h3>El trilema del netcode</h3>
+  <div class="box teoria"><div class="t">En la materia · JenR-Red-Lag</div><p>No se puede tener a la vez <b>consistencia perfecta</b>, <b>respuesta instantánea</b> y <b>bajo uso de red</b>. Mejorar uno empeora al menos otro.</p></div>
+  <div class="tablewrap"><table>
+    <thead><tr><th>Sistema</th><th>Qué priorizamos</th><th>Qué cedimos</th></tr></thead>
+    <tbody>
+      <tr><td>Auto propio</td><td>Respuesta instantánea (lo simula el dueño)</td><td>Consistencia: el Master no valida cada movimiento</td></tr>
+      <tr><td>Autos ajenos</td><td>Movimiento suave y poco tráfico (20 Hz)</td><td>Se ven 100 ms en el pasado</td></tr>
+      <tr><td>Pintura</td><td>Consistencia (una sola grilla oficial) y respuesta (predicción)</td><td>Una celda predicha puede cambiar de color al confirmarse</td></tr>
+      <tr><td>Disparos</td><td>Poco tráfico (un mensaje por disparo) y mismo vuelo en todas las pantallas</td><td>Quien dispara puede ver un impacto que el Master no cuenta</td></tr>
+      <tr><td>Reloj y puntaje</td><td>Consistencia y poco tráfico (se calcula con el reloj del servidor)</td><td>Nada visible: el puntaje se publica cada 1 s</td></tr>
+    </tbody>
+  </table></div>
+  <div class="box recordar"><div class="t">Para recordar</div><p>Photon es híbrido: el relay transporta y el Master arbitra. Lo continuo va no confiable y lo que pasa una vez va confiable. Cada sistema elige su punto del trilema.</p></div>
+</section>

@@ -1,0 +1,75 @@
+<section class="chapter" id="salas">
+  <p class="kicker">Clase 04 · Rooms · CON, LOB, ARR</p>
+  <h2 data-short="Conexión, salas y lobby">Conexión, salas, lobby y arranque</h2>
+  <div class="chips"><a class="chip" href="#mapa" data-sys="CON-01">CON-01</a><a class="chip" href="#mapa" data-sys="CON-02">CON-02</a><a class="chip" href="#mapa" data-sys="CON-03">CON-03</a><a class="chip" href="#mapa" data-sys="CON-04">CON-04</a><a class="chip" href="#mapa" data-sys="LOB-01">LOB-01</a><a class="chip" href="#mapa" data-sys="LOB-05">LOB-05</a><a class="chip" href="#mapa" data-sys="ARR-01">ARR-01</a><a class="chip" href="#mapa" data-sys="ARR-02">ARR-02</a></div>
+  <p class="lead">El recorrido de la clase era Master Server → Lobby → Room. En Driftpaint ese recorrido es el flujo de menús, y cada pantalla depende del estado de conexión y de la fase de la sala.</p>
+
+  <h3>Conectarse con un nickname</h3>
+  <p>El jugador escribe su nombre en el Main Menu. <code>PlayerProfile.Sanitize</code> lo limpia, se guarda en el archivo local y se asigna a <code>PhotonNetwork.NickName</code> antes de <code>ConnectUsingSettings</code>. Al llegar al Master Server, PhotonManager entra al lobby. Si la configuración de Photon no fija región, usa <code>sa</code> (Sudamérica).</p>
+  <div class="box teoria"><div class="t">En la materia · JenR-Sync2</div><p>El Nickname de Photon no es un identificador único: dos jugadores pueden tener el mismo. Para identificar a alguien se usa el ActorNumber.</p></div>
+  <p>Por eso el nickname solo se usa para mostrar (en la placa sobre el auto, en el lobby, en la tabla y en los avisos). Toda la lógica identifica a los jugadores por <b>ActorNumber</b>: el dueño de cada celda, el tirador de un disparo o quién pidió un pickup.</p>
+
+  <h3>Lista de salas</h3>
+  <div class="box teoria"><div class="t">En la materia · JenR-5 Rooms</div><p><code>OnRoomListUpdate</code> trae solo las salas que cambiaron. Hay que guardar la lista completa en un diccionario y sacar las que vienen con <code>RemovedFromList</code>.</p></div>
+  <p><code>PhotonManager</code> hace exactamente eso en su <code>_roomCache</code>, y además saca las salas que dejaron de ser visibles. La sala publica en la lista cuatro propiedades (<code>title</code>, <code>state</code>, <code>duration</code> y <code>map</code>), así la pantalla de Salas puede mostrar título, mapa, estado y si se puede entrar sin unirse primero. Si el jugador tiene una partida reservada en una sala, esa fila muestra RECONECTARSE.</p>
+
+  <h3>Crear una sala: RoomOptions</h3>
+  <pre data-file="Assets/Scripts/Network/NetworkManager.cs" data-start="262" data-fn="CreateRoom" data-hl="272,273,274">
+        public bool CreateRoom(RoomSettings settings)
+        {
+            if (_state != ConnectionState.InLobby) return false;
+
+            string title = CleanText(settings.Title, 32);
+            if (title.Length == 0) title = string.Format(GameLanguage.Text("Sala de {0}"), _nickname);
+
+            var options = new NetRoomOptions
+            {
+                MaxPlayers = Mathf.Clamp(settings.MaxPlayers &lt;= 0 ? RoomRules.MaxPlayers : settings.MaxPlayers, 1, RoomRules.MaxPlayers),
+                PlayerTtlMs = RoomRules.PlayerTtlMs,
+                EmptyRoomTtlMs = 0,
+                CleanupCacheOnLeave = false,
+                LobbyProperties = RoomKeys.Lobby
+            };
+            options.Properties[RoomKeys.Title] = title;
+            options.Properties[RoomKeys.State] = (byte)MatchPhase.Lobby;
+            options.Properties[RoomKeys.Duration] = ClampDuration(settings.DurationSeconds);
+            options.Properties[RoomKeys.Map] = string.IsNullOrEmpty(settings.MapId) ? RoomRules.DefaultMapId : settings.MapId;
+            // La copia de LiveOps queda fija en la sala: todos los jugadores usan los mismos valores.
+            options.Properties[RoomKeys.Config] = settings.Config ?? "";</pre>
+  <div class="tablewrap"><table>
+    <thead><tr><th>Opción</th><th>Valor</th><th>Por qué</th></tr></thead>
+    <tbody>
+      <tr><td>MaxPlayers</td><td>8</td><td>4v4 como máximo, dentro del límite de la versión gratuita de Photon (20 CCU, 16 por sala).</td></tr>
+      <tr><td><abbr data-g="playerttl">PlayerTtl</abbr></td><td>30.000 ms</td><td>Quien se corta conserva 30 s su lugar, su equipo, su puntaje y su auto. Es la base de la reconexión.</td></tr>
+      <tr><td>EmptyRoomTtl</td><td>0</td><td>Una sala vacía se cierra enseguida: no tiene sentido una partida sin jugadores.</td></tr>
+      <tr><td>CleanupCacheOnLeave</td><td>false</td><td>Los objetos de quien se cae (su auto, sus barriles) quedan en la sala mientras dura el TTL.</td></tr>
+      <tr><td>Custom Room Properties</td><td>title, state, duration, map, cfg, round, scoreA, scoreB</td><td>Todo lo que tiene que sobrevivir a un cambio de Master va en la sala, como recomendaba la clase.</td></tr>
+    </tbody>
+  </table></div>
+  <p>El ID de la sala es de 5 caracteres sin letras confusas (sin O y 0, ni I y 1), para poder dictarlo.</p>
+
+  <h3>Lobby: equipos, auto, mapa, chat y Listo</h3>
+  <ul>
+    <li><b>Equipos</b> <a class="chip" href="#mapa" data-sys="LOB-01">LOB-01</a>: el Master asigna a cada jugador que entra el equipo con menos integrantes (Player Property <code>team</code>). Entre partidas, si un equipo queda con 2 o más de ventaja, los empareja. Se permiten equipos impares con diferencia de 1.</li>
+    <li><b>Cambio de equipo</b> <a class="chip" href="#mapa" data-sys="LOB-02">LOB-02</a>: el jugador manda el evento 10 <code>TeamChangeRequest</code> y el Master lo acepta solo si el otro equipo tiene menos jugadores.</li>
+    <li><b>Mapa y duración</b> <a class="chip" href="#mapa" data-sys="LOB-03">LOB-03</a>: solo el host los cambia (Room Properties <code>map</code> y <code>duration</code>), entre los mapas que habilita Live Ops.</li>
+    <li><b>Auto</b> <a class="chip" href="#mapa" data-sys="LOB-04">LOB-04</a>: cada jugador escribe su Player Property <code>car</code>, que se recuerda para la próxima sala.</li>
+    <li><b>Chat</b> <a class="chip" href="#mapa" data-sys="LOB-06">LOB-06</a>: evento 20, hasta 160 caracteres y 0,5 s entre mensajes.</li>
+    <li><b>Listo</b> <a class="chip" href="#mapa" data-sys="LOB-05">LOB-05</a>: el host puede iniciar cuando todos los demás marcaron Listo.</li>
+  </ul>
+  <div class="box mejora"><div class="t">Mejora propia · Listo como token</div><p><code>readyFor</code> no es un booleano: guarda el ID de la sala o de la última partida para la que el jugador marcó Listo. Al terminar una partida el ID cambia, así que todos los Listo viejos dejan de valer solos, sin que nadie tenga que limpiarlos. Con un booleano, un Listo de la partida anterior podría arrancar la revancha.</p></div>
+
+  <h3>Cargar la escena sin AutomaticallySyncScene</h3>
+  <div class="box teoria"><div class="t">En la materia · JenR-5 Rooms</div><p>Con <code>PhotonNetwork.AutomaticallySyncScene = true</code>, el Master llama a <code>PhotonNetwork.LoadLevel</code> y todos cargan su misma escena.</p></div>
+  <p>En <code>PhotonManager.Awake</code> lo dejamos en <code>false</code>. Con AutomaticallySyncScene cada cliente termina de cargar cuando puede y nadie sabe cuándo terminaron los demás, así que la partida podría empezar con un jugador todavía en la pantalla de carga. En su lugar armamos una carga sincronizada propia:</p>
+  <ol class="steps">
+    <li><b>El host arranca la partida.</b> En un solo pedido publica <code>state = Countdown</code>, un <code>matchId</code> nuevo, <code>loadStart</code> (hora del servidor), <code>startTime = 0</code>, los equipos de la ronda y el par de colores sorteado.</li>
+    <li><b>Cada cliente ve el cambio de fase y carga la escena del mapa</b> con <code>SceneLoader</code>, frenando los mensajes entrantes mientras carga.</li>
+    <li><b>Al terminar, cada jugador escribe <code>loadedFor = matchId</code></b>. Si toca LISTO en la pantalla de carga, escribe <code>readFor</code>.</li>
+    <li><b>El Master espera</b> a que todos los activos tengan <code>loadedFor</code> (o 20 s como máximo) y publica <code>startTime</code>: la hora del servidor en la que termina la cuenta 3, 2, 1.</li>
+    <li><b>Todos arrancan juntos</b> cuando su reloj del servidor alcanza <code>startTime</code>, sin esperar otro mensaje.</li>
+  </ol>
+  <figure><img src="assets/img/graffithasia.jpg" alt="Fondo de la pantalla de carga de Graffithasia"><figcaption><b>Pantalla de carga de Graffithasia.</b> Debajo de los pasos hay una fila por jugador que se prende cuando ese jugador terminó de cargar (<code>loadedFor</code>).</figcaption></figure>
+  <div class="box decision"><div class="t">Decisión</div><p>Los jugadores desconectados no frenan la espera, y quien termina de cargar tarde entra a la partida ya empezada. <code>BeginCountdown</code> solo acepta adelantar una hora de arranque ya publicada, nunca atrasarla, para que nadie vea la cuenta saltar para atrás.</p></div>
+  <div class="box recordar"><div class="t">Para recordar</div><p>La sala guarda todo lo importante en propiedades. PlayerTtl 30 s y CleanupCacheOnLeave en false son las dos opciones que hacen posible la reconexión. La largada se fija con una hora del servidor, no con un mensaje de “ya”.</p></div>
+</section>

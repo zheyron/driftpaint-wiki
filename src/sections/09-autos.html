@@ -1,0 +1,157 @@
+<section class="chapter" id="autos">
+  <p class="kicker">AUT · Autos en red · Clase 07 Red y Lag</p>
+  <h2 data-short="Autos en red">Autos en red: interpolación, extrapolación, jitter y saltos</h2>
+  <div class="chips"><a class="chip" href="#mapa" data-sys="AUT-01">AUT-01</a><a class="chip" href="#mapa" data-sys="AUT-02">AUT-02</a><a class="chip" href="#mapa" data-sys="AUT-03">AUT-03</a></div>
+  <p class="lead">Cada jugador maneja su auto sin ninguna demora, y los demás lo ven moverse suave aunque los datos lleguen tarde, desordenados o se pierdan. Este capítulo explica cómo lo logra un solo script, <code>CarNetworkSync</code>.</p>
+  <dl class="ficha">
+    <div><div class="k">Quién decide</div><div class="v">El dueño del auto (client authority con predicción local)</div></div>
+    <div><div class="k">Qué viaja</div><div class="v">Posición, rotación, velocidad, giro del volante y un contador de teletransportes</div></div>
+    <div><div class="k">Cómo y cada cuánto</div><div class="v">OnPhotonSerializeView, no confiable (UnreliableOnChange), 20 veces por segundo</div></div>
+    <div><div class="k">Script</div><div class="v">Transport/CarNetworkSync.cs</div></div>
+  </dl>
+
+  <h3>El dueño maneja sin esperar a nadie</h3>
+  <p>Cada jugador crea su propio auto con <code>PhotonNetwork.Instantiate</code> en el spawn de su equipo (<code>MatchSpawner.SpawnLocalCar</code>), así que es su dueño y su Controller. En su máquina el auto está en modo <b>Local</b>: física completa y input directo. En las demás está en modo <b>Remote</b>: Rigidbody cinemático, sin input y sin física propia, y su posición la pone <code>CarNetworkSync</code>.</p>
+  <div class="box decision"><div class="t">Decisión · por qué el auto no lo decide el Master</div><p>Un juego de autos con drift necesita que el volante responda en el mismo frame. Si el auto lo simulara el Master, cada giro tendría el retraso de una ida y vuelta. Elegimos <b>client authority</b> para el movimiento y pusimos los controles en lo que el movimiento produce: el Master no pinta tramos imposibles y decide los impactos. Es el compromiso que la clase de Lag describía: más simple y con menos red, a cambio de confiar en el cliente para su propia posición.</p></div>
+
+  <h3>Qué recibe el remoto: un buffer con la hora de envío</h3>
+  <pre data-file="Assets/Scripts/Transport/CarNetworkSync.cs" data-start="79" data-fn="OnPhotonSerializeView (lectura)" data-hl="85,96,97">
+            var snapshot = new Snapshot
+            {
+                Position = (Vector3)stream.ReceiveNext(),
+                Rotation = (Quaternion)stream.ReceiveNext(),
+                Velocity = (Vector3)stream.ReceiveNext(),
+                Steer = (float)stream.ReceiveNext(),
+                Time = info.SentServerTime
+            };
+            byte teleportCount = (byte)stream.ReceiveNext();
+
+            bool teleported = _hasReceived &amp;&amp; teleportCount != _lastTeleportReceived;
+            _lastTeleportReceived = teleportCount;
+            _hasReceived = true;
+
+            if (_count &gt; 0)
+            {
+                Snapshot newest = _buffer[_count - 1];
+                if (snapshot.Time &lt;= newest.Time) return; // Llegó desordenado: ya hay uno más nuevo.
+                if (Vector3.Distance(newest.Position, snapshot.Position) &gt; SnapDistance) teleported = true;
+            }
+
+            if (teleported || _count == 0)
+            {
+                _count = 0;
+                Apply(snapshot.Position, snapshot.Rotation, snapshot.Velocity, snapshot.Steer);
+                if (teleported) _car.NotifyRemoteTeleport();
+            }
+
+            Push(snapshot);</pre>
+  <p>Cada estado se guarda en un buffer circular de 32 entradas junto con <code>info.<abbr data-g="senttime">SentServerTime</abbr></code>: la hora del servidor en la que el dueño lo envió, no la hora en que llegó. Esa diferencia es la que resuelve el jitter.</p>
+
+  <h3>Interpolación: mostrar el pasado con datos reales</h3>
+  <div class="box teoria"><div class="t">En la materia · JenR-Red-Lag</div><p>La interpolación suaviza un problema que ya pasó: mueve el objeto desde una posición conocida hacia la última recibida, por ejemplo con <code>Vector3.Lerp(transform.position, networkPosition, Time.deltaTime * 10f)</code>. La desventaja es que el objeto remoto se ve uno o dos ticks atrás (unos 100 ms).</p></div>
+  <pre data-file="Assets/Scripts/Transport/CarNetworkSync.cs" data-start="120" data-fn="Update" data-hl="124,137,138,150,151">
+        void Update()
+        {
+            if (_view == null || _view.IsMine || _count == 0) return;
+
+            double renderTime = PhotonNetwork.Time - InterpolationDelay;
+            Snapshot oldest = _buffer[0];
+            Snapshot newest = _buffer[_count - 1];
+
+            if (renderTime &lt;= oldest.Time)
+            {
+                Apply(oldest.Position, oldest.Rotation, oldest.Velocity, oldest.Steer);
+                return;
+            }
+
+            if (renderTime &gt;= newest.Time)
+            {
+                // Sin datos nuevos: sigue con la última velocidad conocida un rato corto.
+                float ahead = (float)System.Math.Min(renderTime - newest.Time, MaxExtrapolation);
+                Apply(newest.Position + newest.Velocity * ahead, newest.Rotation, newest.Velocity, newest.Steer);
+                return;
+            }
+
+            int next = 1;
+            while (next &lt; _count - 1 &amp;&amp; _buffer[next].Time &lt; renderTime) next++;
+            Snapshot from = _buffer[next - 1];
+            Snapshot to = _buffer[next];
+
+            float span = (float)(to.Time - from.Time);
+            float t = span &gt; 0f ? Mathf.Clamp01((float)((renderTime - from.Time) / span)) : 1f;
+
+            Vector3 position = Hermite(from.Position, from.Velocity * span, to.Position, to.Velocity * span, t);
+            Quaternion rotation = Quaternion.Slerp(from.Rotation, to.Rotation, t);
+            Vector3 velocity = Vector3.Lerp(from.Velocity, to.Velocity, t);
+            Apply(position, rotation, velocity, Mathf.Lerp(from.Steer, to.Steer, t));
+
+            // Los estados que ya quedaron atrás no se vuelven a usar.
+            int stale = next - 1;
+            if (stale &gt; 0)
+            {
+                System.Array.Copy(_buffer, stale, _buffer, 0, _count - stale);
+                _count -= stale;
+            }
+        }</pre>
+  <ol class="steps">
+    <li><b>Se elige un instante en el pasado:</b> <code>renderTime = PhotonNetwork.Time − 0,1</code>. El auto ajeno se dibuja como estaba hace 100 ms.</li>
+    <li><b>Se buscan los dos estados que rodean ese instante</b> (<code>from</code> y <code>to</code>) en el buffer.</li>
+    <li><b>Se calcula qué fracción del camino recorrió</b>: <code>t = (renderTime − from.Time) / (to.Time − from.Time)</code>, entre 0 y 1.</li>
+    <li><b>La posición sale de una curva de <abbr data-g="hermite">Hermite</abbr></b> que usa las dos posiciones y las dos velocidades. La rotación sale de <code>Slerp</code>; la velocidad y el volante, de <code>Lerp</code>.</li>
+    <li><b>Los estados viejos se descartan</b> del buffer.</li>
+  </ol>
+  <p><b>¿Por qué 100 ms?</b> A 20 envíos por segundo llega un estado cada 50 ms. Con 100 ms de retraso casi siempre hay dos estados recibidos alrededor del instante que se dibuja, y si se pierde un paquete todavía queda uno posterior para interpolar.</p>
+  <pre data-file="Assets/Scripts/Transport/CarNetworkSync.cs" data-start="178" data-fn="Hermite">
+        /// &lt;summary&gt;Curva entre dos puntos que respeta la velocidad en cada extremo, para que no se note el quiebre.&lt;/summary&gt;
+        static Vector3 Hermite(Vector3 p0, Vector3 m0, Vector3 p1, Vector3 m1, float t)
+        {
+            float t2 = t * t;
+            float t3 = t2 * t;
+            return (2f * t3 - 3f * t2 + 1f) * p0
+                   + (t3 - 2f * t2 + t) * m0
+                   + (-2f * t3 + 3f * t2) * p1
+                   + (t3 - t2) * m1;
+        }</pre>
+  <p>Una interpolación lineal entre estados dibuja una línea quebrada: el auto cambia de dirección de golpe en cada estado. En un drift, donde la trayectoria es una curva, se nota. Hermite usa la velocidad de cada estado como tangente (multiplicada por el tiempo entre estados para que las unidades cierren), así la curva sale por cada punto con la dirección real del auto.</p>
+
+  <h3>Lo que la clase mostraba y lo que hicimos</h3>
+  <div class="vs">
+    <div class="clase"><h5>Ejemplo de clase: Lerp hacia el último dato</h5>
+      <pre data-file="Ejemplo de JenR-Red-Lag" data-nolines>transform.position = Vector3.Lerp(
+    transform.position, networkPosition,
+    Time.deltaTime * 10f);</pre>
+      <ul><li>Solo usa el último dato: si llegan dos juntos por el jitter, el auto pega un tirón.</li><li>La velocidad del seguimiento depende de los FPS y de la constante 10.</li><li>Nunca llega exactamente, siempre persigue.</li><li>No sabe cuándo se envió cada dato.</li></ul></div>
+    <div class="nuestro"><h5>Driftpaint: buffer con tiempo de envío</h5>
+      <pre data-file="CarNetworkSync.Update" data-nolines>double renderTime = PhotonNetwork.Time - 0.1;
+// dos estados reales alrededor de renderTime
+Hermite(from, to, t);</pre>
+      <ul><li>Dibuja posiciones que el auto realmente tuvo, en el momento en que las tuvo.</li><li>El jitter no afecta: se ordena por hora de envío.</li><li>No depende de los FPS ni de una constante mágica.</li><li>Costo: siempre 100 ms de atraso fijo.</li></ul></div>
+  </div>
+  <div class="box mejora"><div class="t">Mejora propia</div><p>Es la técnica de <b>entity interpolation</b> que usan los shooters con servidor dedicado, adaptada a PUN gracias a <code>SentServerTime</code>. La clase nos dio el concepto y la medición de latencia con <code>PhotonNetwork.Time − info.SentServerTime</code>; nosotros usamos esa misma hora para ordenar los estados en el tiempo.</p></div>
+
+  <h3>Jitter: ordenar por hora de envío</h3>
+  <p>El <abbr data-g="jitter">jitter</abbr> hace que los paquetes no lleguen cada 50 ms parejos: a veces llegan dos juntos y después ninguno, o uno se adelanta a otro. Como el buffer guarda la hora en que se envió cada estado y el auto se dibuja en un instante fijo del pasado, no importa cuándo llegó: importa cuándo se mandó. Si llega un estado más viejo que el último guardado, se descarta (<code>snapshot.Time &lt;= newest.Time</code>).</p>
+
+  <h3>Extrapolación: cuando faltan datos</h3>
+  <div class="box teoria"><div class="t">En la materia · JenR-Red-Lag</div><p>La extrapolación estima dónde debería estar el objeto: <code>P = P0 + V · Δt</code>. Funciona bien con movimientos predecibles y puede dar correcciones bruscas con un jugador que cambia de dirección todo el tiempo.</p></div>
+  <p>Si se pierden varios paquetes seguidos, <code>renderTime</code> pasa al estado más nuevo y no hay con qué interpolar. Ahí <code>CarNetworkSync</code> extrapola con la última velocidad conocida, pero <b>como máximo 250 ms</b> (<code>MaxExtrapolation</code>). Pasado ese tiempo, el auto se queda en la última posición estimada hasta que llegue algo. La rotación no se extrapola.</p>
+  <div class="box decision"><div class="t">Decisión · por qué solo 250 ms</div><p>Un auto que derrapa cambia de dirección todo el tiempo, que es justo el caso en el que la clase advertía que extrapolar falla. Un error de un cuarto de segundo se corrige con un salto chico; un segundo extrapolando haría que el auto atraviese una pared y vuelva. Preferimos que el auto se frene un instante antes que verlo ir para cualquier lado.</p></div>
+
+  <h3>Teletransportes: saltar, no cruzar el mapa</h3>
+  <p>Al reaparecer, reubicarse con R o caer al vacío, el auto cambia de lugar de golpe. Interpolando, los demás lo verían cruzar el mapa volando. Para evitarlo usamos dos señales:</p>
+  <ul>
+    <li><b>Un contador de teletransportes</b> (un byte) que el dueño incrementa cada vez que su auto se teletransporta y manda con cada estado. Si el remoto ve que cambió, sabe que hubo un salto aunque se haya perdido el paquete exacto.</li>
+    <li><b>Una distancia máxima</b> (<code>SnapDistance</code> = 12 m) entre dos estados seguidos. Si la supera, también es un salto.</li>
+  </ul>
+  <p>En los dos casos se vacía el buffer y se pone la pose nueva directamente. La pintura (<code>HasLast = false</code>) y los aros tampoco cuentan ese salto.</p>
+
+  <h3>Laboratorio: el auto remoto bajo mala red</h3>
+  <div class="lab" data-lab="interp"><header><span class="tag">LAB 6</span><h4>Interpolación, extrapolación y saltos</h4></header><div class="body">
+    <p class="goal">El punto cian es el auto en la máquina de su dueño; el naranja, cómo lo ve otro jugador. El dueño manda su estado 20 veces por segundo y la red agrega latencia, jitter y pérdida. Compará los tres métodos.</p>
+    <div class="ask"><b>Probá</b>1) Con jitter alto, “Último paquete” tiembla y “Lerp” se atrasa y corta camino en las curvas; el buffer dibuja la misma curva que el real, 100 ms atrás. 2) Cortá la red 600 ms con y sin extrapolación. 3) Teletransportá al dueño con la detección de saltos apagada: el auto cruza el mapa.</div>
+  </div></div>
+
+  <h3>Animaciones sincronizadas sin mandar animaciones</h3>
+  <p>Las ruedas giran y doblan, sale humo, hay marcas de drift, partículas de pintura y sonido de motor. Nada de eso viaja: cada cliente lo calcula con la velocidad y el giro del volante que ya llegan en el estado (<code>SetRemoteVelocity</code> y <code>SetRemoteSteer</code>). Como esos valores salen de la interpolación, las animaciones también quedan suaves. El nickname flota sobre cada auto con el color de su equipo (<code>CarNameplate</code>).</p>
+  <div class="box recordar"><div class="t">Para recordar</div><p>El dueño simula; los demás muestran el pasado. Buffer de estados con hora de envío, render 100 ms atrás, Hermite entre dos estados reales, extrapolación hasta 250 ms si faltan datos y salto directo si hay un teletransporte (contador o más de 12 m).</p></div>
+</section>

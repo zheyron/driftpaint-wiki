@@ -1,0 +1,66 @@
+<section class="chapter" id="serializacion">
+  <p class="kicker">Clase 09 · Serialización, encriptación y APIs</p>
+  <h2 data-short="Serialización y seguridad">Serialización, guardado encriptado y APIs</h2>
+  <p class="lead">En Driftpaint serializamos en tres formatos distintos, y elegimos cada uno por lo que la clase marcó como su punto fuerte: binario para la red, JSON para guardar y configurar, y texto para la configuración que viaja en la sala.</p>
+  <div class="box teoria"><div class="t">En la materia · JenR-Serialización-API</div><p><b>XML</b>: fácil de leer y editar, pero con overhead por las etiquetas dobles. <b>Binario</b>: casi sin overhead y rápido, ideal para netcode; hay que respetar el orden de escritura y lectura. <b>JSON</b>: el estándar para web y configuración, liviano y legible.</p></div>
+
+  <h3>Qué formato usamos para cada cosa</h3>
+  <div class="tablewrap"><table>
+    <thead><tr><th>Dato</th><th>Formato</th><th>Script</th><th>Por qué</th></tr></thead>
+    <tbody>
+      <tr><td>PaintDelta y PaintSnapshot</td><td>Binario a mano (<code>BinaryWriter</code>, 2 bits por celda, RLE)</td><td>PaintMessages.cs</td><td>Viaja 10 veces por segundo: cada byte cuenta.</td></tr>
+      <tr><td>Estado del auto</td><td>Tipos que Photon ya serializa (Vector3, Quaternion, float, byte)</td><td>CarNetworkSync.cs</td><td>Photon ya los empaqueta en binario.</td></tr>
+      <tr><td>Guardado local</td><td>JSON (<code>JsonUtility</code>) encriptado con AES</td><td>SaveSystem.cs</td><td>Fácil de versionar y migrar; la encriptación lo protege.</td></tr>
+      <tr><td>Estado de los aros</td><td>JSON en la Room Property <code>rings</code></td><td>PaintRingSystem.cs</td><td>Estructura anidada que cambia pocas veces.</td></tr>
+      <tr><td>Configuración de Live Ops</td><td>JSON de Remote Config, validado, y texto en la Room Property <code>cfg</code></td><td>LiveOpsJson.cs, LiveOpsConfig.cs</td><td>Es lo que entrega el servicio y lo que se edita a mano en el dashboard.</td></tr>
+    </tbody>
+  </table></div>
+  <p>XML no lo usamos: para lo que necesitábamos, JSON da la misma legibilidad con menos overhead.</p>
+
+  <h3>Guardado entre sesiones, encriptado</h3>
+  <p>Se guarda en un solo archivo por copia del juego (<code>persistentDataPath/Save/driftpaint_&lt;hash&gt;.sav</code>): nickname, auto elegido, idioma, volúmenes, resolución, estadísticas del jugador (partidas, victorias, mejor y promedio de terreno pintado) y la reserva de la última partida para volver después de un corte.</p>
+  <pre data-file="Assets/Scripts/Save/SaveSystem.cs" data-start="137" data-fn="Encrypt y CreateAes" data-nolines>
+        // AES en modo CBC con un IV aleatorio por guardado, escrito al principio del archivo.
+        static byte[] Encrypt(string json)
+        {
+            using Aes aes = CreateAes();
+            aes.GenerateIV();
+            byte[] plain = Encoding.UTF8.GetBytes(json);
+            byte[] cipher;
+            using (ICryptoTransform encryptor = aes.CreateEncryptor())
+                cipher = encryptor.TransformFinalBlock(plain, 0, plain.Length);
+
+            var file = new byte[IvSize + cipher.Length];
+            Buffer.BlockCopy(aes.IV, 0, file, 0, IvSize);
+            Buffer.BlockCopy(cipher, 0, file, IvSize, cipher.Length);
+            return file;
+        }
+        // ...
+        static Aes CreateAes()
+        {
+            Aes aes = Aes.Create();
+            using (SHA256 sha = SHA256.Create())
+                aes.Key = sha.ComputeHash(Encoding.UTF8.GetBytes(Passphrase));
+            return aes;
+        }</pre>
+  <ul>
+    <li><b>AES-256 en modo CBC:</b> la clave de 32 bytes sale del SHA-256 de una frase fija.</li>
+    <li><b>IV aleatorio en cada guardado</b>, escrito al principio del archivo: guardar dos veces lo mismo da archivos distintos.</li>
+    <li><b>Escritura segura:</b> se escribe a un archivo temporal y después se reemplaza, así un corte a mitad de camino no rompe el guardado anterior.</li>
+    <li><b>Archivo dañado:</b> si no se puede desencriptar, se hace una copia <code>.bad</code> y se arranca con los valores por defecto.</li>
+    <li><b>Versiones:</b> el JSON lleva un número de versión y <code>SaveMigrations</code> convierte archivos viejos (guardando una copia <code>.bak</code> antes).</li>
+    <li><b>Un archivo por copia del juego</b> (hash de la ruta de datos): dos clientes en la misma PC, para probar la red, no comparten nickname ni se pisan.</li>
+  </ul>
+  <div class="box teoria"><div class="t">En la materia · Encriptación</div><p>La clase mostró dos métodos: <b>aritmético</b> (César: sumar una clave a cada dato) y <b>binario</b> (XOR con una clave; aplicado dos veces vuelve al original). Los dos son reversibles con una operación y una clave.</p></div>
+  <div class="lab" data-lab="xor"><header><span class="tag">LAB 10</span><h4>XOR, como en la clase</h4></header><div class="body">
+    <p class="goal">Escribí un texto y una clave. El resultado se ve ilegible, y aplicando XOR otra vez con la misma clave vuelve al original (la reflexividad de XOR).</p>
+    <div class="ask"><b>Pensalo</b>Con una clave de una letra, cada carácter se cifra siempre igual: las comillas y las letras repetidas del JSON se repiten en el cifrado, y con eso se puede adivinar la clave. Por eso para el archivo real usamos AES, que mezcla los bloques entre sí y usa un IV distinto cada vez.</div>
+  </div></div>
+  <div class="box decision"><div class="t">Decisión · AES y no XOR</div><p>Usamos la misma idea de la clase (dato → operación reversible con clave → guardado → operación inversa → lectura), pero con un algoritmo estándar que ya trae .NET. La clave está en el código, así que protege contra abrir o editar el archivo a mano, no contra alguien que desarme el juego. Para datos realmente sensibles haría falta guardarlos en un servidor.</p></div>
+
+  <h3>APIs</h3>
+  <div class="box teoria"><div class="t">En la materia · APIs</div><p>Una API es el puente para que dos programas interactúen. Casi ningún juego comercial se hace desde cero: se consumen APIs de autenticación, pagos, leaderboards o contenido dinámico (Live Ops). Se consultan de forma asincrónica, manejando los errores para que el juego siga funcionando.</p></div>
+  <p>La API externa que consume Driftpaint es la de <b>Unity Gaming Services</b>: <b>Authentication</b> (inicio de sesión anónimo) y <b>Remote Config</b> (configuración en vivo). La consultamos con el SDK de Unity, de forma asincrónica, al abrir el juego y al volver al menú. Como pedía la clase, el juego nunca se queda esperando la respuesta: arranca con valores por defecto y si la descarga falla sigue con ellos. Está explicada en <a href="#liveops">Live Ops</a>.</p>
+  <div class="box ojo"><div class="t">Ojo</div><p>No usamos <code>UnityWebRequest</code> contra una API REST propia, como el ejemplo de la PokeAPI. Si el docente no cuenta Unity Services como “consumir una API”, igual cumplimos los extras con los otros seis (ver <a href="#consigna">La consigna, respondida</a>).</p></div>
+  <div class="box recordar"><div class="t">Para recordar</div><p>Binario para la red, JSON para guardar y configurar. El guardado es JSON con AES-256, IV aleatorio, escritura segura y migraciones. La API externa es Unity Gaming Services, consultada sin bloquear el juego.</p></div>
+</section>

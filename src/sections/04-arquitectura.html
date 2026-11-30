@@ -1,0 +1,82 @@
+<section class="chapter" id="arquitectura">
+  <p class="kicker">ARQ · Arquitectura de red</p>
+  <h2 data-short="Arquitectura en capas">Arquitectura en tres capas</h2>
+  <div class="chips"><a class="chip" href="#mapa" data-sys="ARQ-01">ARQ-01</a><a class="chip" href="#mapa" data-sys="ARQ-02">ARQ-02</a><a class="chip" href="#mapa" data-sys="ARQ-03">ARQ-03</a><a class="chip" href="#mapa" data-sys="ARQ-04">ARQ-04</a></div>
+  <p class="lead">El código del juego nunca le habla a Photon de forma directa. Lo separamos en tres capas, y cada una solo conoce a la de abajo a través de una interfaz. Así las reglas del juego no dependen de la librería de red.</p>
+
+  <h3>Las tres capas</h3>
+  <div class="diagram"><svg viewBox="0 0 860 430" role="img" aria-label="Diagrama de las tres capas: Gameplay, Red y Transporte">
+    <rect class="d-zone" x="20" y="14" width="820" height="118" rx="14"/><text class="d-zt" x="36" y="34">CAPA 1 · GAMEPLAY</text>
+    <rect class="d-box a" x="40" y="46" width="470" height="70" rx="12"/><text class="d-t b" x="275" y="74" text-anchor="middle">Reglas del juego</text><text class="d-t s" x="275" y="94" text-anchor="middle">PaintSystem, WeaponSystem, BarrelSystem, MatchController, UI</text>
+    <rect class="d-box m" x="560" y="56" width="250" height="50" rx="25"/><text class="d-t b" x="685" y="86" text-anchor="middle">INetworkMediator</text>
+    <rect class="d-zone" x="20" y="154" width="820" height="118" rx="14"/><text class="d-zt" x="36" y="174">CAPA 2 · RED</text>
+    <rect class="d-box y" x="40" y="186" width="470" height="70" rx="12"/><text class="d-t b" x="275" y="214" text-anchor="middle">NetworkManager</text><text class="d-t s" x="275" y="234" text-anchor="middle">códigos de evento, payloads, validación, autoridad, reconexión</text>
+    <rect class="d-box m" x="560" y="196" width="250" height="50" rx="25"/><text class="d-t b" x="685" y="226" text-anchor="middle">INetworkProvider</text>
+    <rect class="d-zone" x="20" y="294" width="820" height="118" rx="14"/><text class="d-zt" x="36" y="314">CAPA 3 · TRANSPORTE</text>
+    <rect class="d-box b" x="40" y="326" width="470" height="70" rx="12"/><text class="d-t b" x="275" y="354" text-anchor="middle">PhotonManager · CarNetworkSync · PhotonPrefabPool</text><text class="d-t s" x="275" y="374" text-anchor="middle">las únicas clases que usan Photon</text>
+    <rect class="d-box" x="600" y="336" width="210" height="50" rx="12"/><text class="d-t b" x="705" y="366" text-anchor="middle">Photon Cloud</text>
+    <path class="d-l" d="M510 81 H556" marker-end="url(#a1)"/><text class="d-t s" x="520" y="74">llama</text>
+    <path class="d-l dash" d="M685 106 V150 Q685 160 600 175 L512 210" marker-end="url(#a1)"/><text class="d-t s" x="650" y="140">la implementa</text>
+    <path class="d-l" d="M510 221 H556" marker-end="url(#a1)"/><text class="d-t s" x="520" y="214">llama</text>
+    <path class="d-l dash" d="M685 246 V290 Q685 300 600 315 L512 350" marker-end="url(#a1)"/><text class="d-t s" x="650" y="280">la implementa</text>
+    <path class="d-l" d="M510 361 H596" marker-end="url(#a1)"/>
+    <defs><marker id="a1" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto"><path class="d-ar" d="M0 0 L10 5 L0 10z"/></marker></defs>
+  </svg></div>
+  <p>Las flechas llenas son llamadas hacia abajo. Las respuestas suben como eventos de C# (por ejemplo <code>FireReceived</code> o <code>PaintDeltaReceived</code>). Cada interfaz pertenece a la capa que la usa: Gameplay define <abbr data-g="mediator">INetworkMediator</abbr> y Red define <abbr data-g="provider">INetworkProvider</abbr>. Es inversión de dependencias aplicada a la red.</p>
+  <div class="tablewrap"><table>
+    <thead><tr><th>Capa</th><th>Qué hace</th><th>Qué no puede hacer</th></tr></thead>
+    <tbody>
+      <tr><td><b>Gameplay</b></td><td>Reglas: conducir, pintar, disparar, reloj, UI. Habla en idioma del juego: <code>RequestFire</code>, <code>SendPaintDelta</code>, <code>RequestPickup</code>.</td><td>Conocer Photon, códigos de evento o serialización.</td></tr>
+      <tr><td><b>Red</b></td><td>Decide quién procesa cada pedido (Master o dueño), arma y valida los paquetes, junta mensajes, maneja la reconexión y la migración de Master.</td><td>Tener reglas de juego.</td></tr>
+      <tr><td><b>Transporte</b></td><td>Conecta con PUN 2: salas, RaiseEvent, propiedades, callbacks, el reloj y el simulador de lag.</td><td>Saber qué es una celda o un barril.</td></tr>
+    </tbody>
+  </table></div>
+
+  <h3>Cómo arranca: NetworkBootstrap</h3>
+  <p>Antes de cargar la primera escena, un método estático arma las tres capas y las deja registradas. Es el único lugar del proyecto que conoce las tres a la vez:</p>
+  <pre data-file="Assets/Scripts/App/NetworkBootstrap.cs" data-start="23" data-fn="Initialize">
+        [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.BeforeSceneLoad)]
+        static void Initialize()
+        {
+            var host = new GameObject("Network");
+            Object.DontDestroyOnLoad(host);
+
+            INetworkProvider transport = PhotonTransport.Create(host);
+            var manager = new NetworkManager(transport);
+            host.AddComponent&lt;NetworkTicker&gt;().Bind(manager);
+            NetworkServices.Register(manager);
+            LiveOpsBootstrap.Start(manager);
+        }</pre>
+  <p>Cualquier sistema del juego obtiene la red con <code>NetworkServices.Mediator</code>. <code>NetworkTicker</code> llama a <code>NetworkManager.Tick</code> cada frame, que es donde se reintenta la reconexión.</p>
+
+  <h3>Un disparo atravesando las capas</h3>
+  <div class="diagram" data-seq='{"p":["WeaponSystem","NetworkManager","PhotonManager","Otro cliente"],"c":["a","y","b",""],"m":[[0,1,"RequestFire(shotId, origen, velocidad)"],[1,1,"agrega fireTime = ServerTime"],[1,2,"SendEvent(1, payload, Others, confiable)"],[2,3,"PhotonNetwork.RaiseEvent"],["n",3,3,"OnEvent → NetworkManager valida → FireReceived → WeaponSystem.OnFire"],[1,0,"FireReceived (el tirador se lo entrega a sí mismo)","r"]]}' data-title="Un disparo atravesando las capas"></div>
+
+  <h3>Los objetos de red se arman solos</h3>
+  <div class="box teoria"><div class="t">En la materia · JenR-4 Estado de juego</div><p>Para instanciar un objeto en red, el prefab tiene que tener una PhotonView en la raíz y estar en una carpeta Resources. La PhotonView administra los mensajes con un patrón Observer.</p></div>
+  <p>Nuestros prefabs no tienen nada de Photon. Registramos un <code>IPunPrefabPool</code> propio, y cuando Photon crea un objeto, el pool le agrega la PhotonView y, si es un auto, el componente que lo sincroniza:</p>
+  <pre data-file="Assets/Scripts/Transport/PhotonPrefabPool.cs" data-start="55" data-fn="AddNetworkComponents" data-hl="58,65,66">
+        void AddNetworkComponents(GameObject instance, string prefabId)
+        {
+            var view = instance.AddComponent&lt;PhotonView&gt;();
+            view.OwnershipTransfer = OwnershipOption.Fixed;
+            view.Synchronization = ViewSynchronization.Off;
+            view.ObservedComponents = new List&lt;Component&gt;();
+
+            if (instance.TryGetComponent(out CarController _))
+            {
+                var sync = instance.AddComponent&lt;CarNetworkSync&gt;();
+                view.Synchronization = ViewSynchronization.UnreliableOnChange;
+                view.ObservedComponents.Add(sync);
+            }
+
+            var hook = instance.AddComponent&lt;NetworkObjectHook&gt;();
+            hook.Initialize(prefabId, _onInstantiated);
+        }</pre>
+  <p>Tres detalles de clase aparecen acá: el ownership queda en <b>Fixed</b> (cada jugador es dueño de su auto para siempre), el auto se observa con <code>UnreliableOnChange</code> (no confiable, y solo cuando cambia) y la PhotonView observa a <code>CarNetworkSync</code>, que implementa <code>OnPhotonSerializeView</code>.</p>
+  <div class="box mejora"><div class="t">Mejora propia</div><p>Con este pool, el mismo prefab del auto sirve para jugar solo (sandbox) y en red. Y si sin sala se llama a <code>RequestFire</code>, el mediator lo atiende local por el mismo camino: el modo de un jugador no tiene código aparte.</p></div>
+
+  <h3>Pausa de mensajes al cambiar de escena</h3>
+  <p>Como no usamos <code>AutomaticallySyncScene</code> (ver <a href="#salas">Salas</a>), cada cliente carga la escena con <code>SceneLoader</code>. Mientras carga, frena la cola de mensajes entrantes de Photon (<code>SetMessageQueuePaused</code>), así un auto ajeno no aparece en la escena que se está por destruir.</p>
+  <div class="box recordar"><div class="t">Para recordar</div><p>Gameplay → INetworkMediator → NetworkManager → INetworkProvider → PhotonManager → Photon Cloud. Las respuestas suben como eventos de C#. Solo la capa de Transporte tiene <code>using Photon</code>.</p></div>
+</section>

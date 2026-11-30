@@ -1,0 +1,39 @@
+<section class="chapter" id="liveops">
+  <p class="kicker">LIV · Clase 10 Live Ops</p>
+  <h2 data-short="Live Ops">Live Ops con Unity Remote Config</h2>
+  <div class="chips"><a class="chip" href="#mapa" data-sys="LIV-01">LIV-01</a><a class="chip" href="#mapa" data-sys="LIV-02">LIV-02</a><a class="chip" href="#mapa" data-sys="LIV-03">LIV-03</a></div>
+  <p class="lead">Con Live Ops podemos cambiar qué mapas y autos se pueden elegir, el balance de cada auto y la música de una pantalla, sin publicar una versión nueva del juego.</p>
+  <div class="box teoria"><div class="t">En la materia · JenR-LiveOps</div><p>Live Ops es tratar un juego publicado como un servicio que cambia. Las dos piezas de infraestructura son <b>Remote Config</b> (cambiar variables sin que el jugador descargue nada) y Cloud Code. <abbr data-g="remoteconfig">Unity Remote Config</abbr> trabaja con <b>environments</b> (por ejemplo Production, Staging, Dev) y pares clave-valor, simples o JSON. No puede mandar lógica ni assets.</p></div>
+
+  <h3>Environments y claves</h3>
+  <div class="tablewrap"><table>
+    <thead><tr><th>Environment</th><th>Quién lo usa</th><th>Para qué</th></tr></thead>
+    <tbody>
+      <tr><td><code>dv</code></td><td>El editor y los builds con Development Build</td><td>Probar cambios sin que los vean los jugadores</td></tr>
+      <tr><td><code>production</code></td><td>El build de entrega</td><td>Lo que ven los jugadores</td></tr>
+    </tbody>
+  </table></div>
+  <p>El juego elige el environment solo, según cómo se compiló, así nadie se olvida de cambiarlo antes de armar el build.</p>
+  <div class="tablewrap"><table>
+    <thead><tr><th>Clave</th><th>Tipo</th><th>Ejemplo</th><th>Qué cambia</th></tr></thead>
+    <tbody>
+      <tr><td><code>maps_enabled</code></td><td>String</td><td>graffithasia,royal_drift_road</td><td>Mapas que el host puede elegir. <b>Activa o desactiva una feature</b> (un mapa) sin publicar.</td></tr>
+      <tr><td><code>cars_enabled</code></td><td>String</td><td>Car_AE86,Car_RX7</td><td>Autos del selector.</td></tr>
+      <tr><td><code>car_stats</code></td><td>JSON</td><td>{"Car_AE86": {"turn": 2.6}}</td><td><b>Modifica parámetros</b>: aceleración, frenado, giro y estabilidad de cada auto, campo por campo.</td></tr>
+      <tr><td><code>music_overrides</code></td><td>JSON</td><td>{"menu": "roadrift"}</td><td>Tema de una pantalla o mapa, por ejemplo para un evento.</td></tr>
+    </tbody>
+  </table></div>
+  <p>Cada valor se valida antes de usarse: un mapa o auto desconocido se ignora, si la lista queda vacía se usan todos, y en <code>car_stats</code> un valor inválido conserva el de la ficha del auto. Un error de tipeo en el dashboard nunca deja el juego sin mapas.</p>
+
+  <h3>El problema de red que resolvimos: una sala, una configuración</h3>
+  <p>Si cada jugador usara la configuración que bajó, dos jugadores en la misma sala podrían tener autos con stats distintos (por ejemplo, uno abrió el juego antes de un cambio y otro después). Eso rompería la partida.</p>
+  <ol class="steps">
+    <li><b>Al abrir el juego</b>, <code>RemoteConfigLiveOps</code> inicia Unity Services, entra con Authentication anónimo, descarga las claves y las guarda como configuración <b>Local</b>. Mientras tanto se usan los valores por defecto, así el menú nunca espera.</li>
+    <li><b>Al crear una sala</b>, el host copia su Local en la Room Property <code>cfg</code>.</li>
+    <li><b>Dentro de la sala</b>, todos usan esa copia (<b>Room</b>), aunque hayan bajado otra versión. No cambia mientras dura la sala, así una partida no cambia de reglas a la mitad, y sobrevive a un cambio de Master porque está en Photon.</li>
+    <li><b>Al salir</b>, Room vuelve a ser igual a Local.</li>
+  </ol>
+  <div class="diagram" data-seq='{"p":["App","RemoteConfigLiveOps","Unity Cloud","Host","Photon","Otros jugadores"],"w":150,"c":["","y","m","a","",""],"m":[[0,1,"inicio del juego"],[1,2,"Authentication anónimo + FetchConfigs"],[2,1,"maps, cars, car_stats, music","r"],[1,1,"Local = configuración validada"],[3,4,"crea la sala con cfg = Local"],[4,5,"Room Properties al entrar","r"],[5,5,"Room = cfg de la sala"]]}' data-title="Flujo de Live Ops"></div>
+  <div class="box decision"><div class="t">Decisión · Live Ops separado del juego</div><p>Todo vive en <code>Scripts/LiveOps</code>, en dos ensamblados. El de datos (<code>LiveOpsConfig</code> y <code>LiveOps</code>) no depende de nada y lo usa el juego. El de servicios (<code>RemoteConfigLiveOps</code>) es el único que toca Unity Services y solo lo arranca la capa App. El gameplay solo pregunta “¿qué está habilitado?” y no sabe de dónde vienen los valores: se podría cambiar Remote Config por otro servicio sin tocar el juego.</p></div>
+  <div class="box recordar"><div class="t">Para recordar</div><p>Remote Config da la configuración Local; la sala la congela en <code>cfg</code> para que todos jueguen con las mismas reglas. Sin internet, el juego sigue con los valores por defecto.</p></div>
+</section>

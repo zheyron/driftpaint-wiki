@@ -1,0 +1,55 @@
+<section class="chapter" id="guia">
+  <p class="kicker">Antes de empezar</p>
+  <h2 data-short="Cómo leer esta wiki">Cómo leer esta wiki</h2>
+  <p class="lead">Esta wiki es a la vez el documento de diseño y el documento técnico de red de Driftpaint. La armamos para poder contestar, leyendo de corrido, cómo funciona cada sistema del juego de punta a punta: qué ve el jugador, qué viaja por la red, en qué script vive y por qué lo resolvimos así.</p>
+  <p>La fuente de verdad es el código que quedó en Unity (rama DV) y el GDD. Cuando algún documento viejo dice otra cosa, lo aclaramos en una caja de <b>Ojo</b>. Todo el contenido se apoya en el <a href="#mapa">Mapa de sistemas de red</a>, la planilla donde listamos cada sistema con un ID (por ejemplo <a class="chip" href="#mapa" data-sys="PIN-03">PIN-03</a>). Los chips violetas abren la ficha de ese sistema.</p>
+
+  <h3>Cómo está armado cada capítulo</h3>
+  <p>Todos los capítulos siguen el mismo orden, así se puede saltar directo a la parte que interesa:</p>
+  <ol class="steps">
+    <li><b>En el juego.</b> Qué ve y qué hace el jugador. Es la parte de diseño, con el mismo formato que el GDD.</li>
+    <li><b>En la materia.</b> El concepto de la cursada que se aplica, resumido en una caja amarilla.</li>
+    <li><b>En el código.</b> El paso a paso con fragmentos reales y el script de donde salen.</li>
+    <li><b>Por qué así.</b> Las decisiones que tomamos, qué alternativas descartamos y qué agregamos por nuestra cuenta.</li>
+    <li><b>Para recordar.</b> Una o dos ideas para repasar antes de la defensa.</li>
+  </ol>
+
+  <h3>Qué significa cada caja</h3>
+  <div class="box teoria"><div class="t">En la materia</div><p>El concepto tal como lo vimos en clase, con el nombre de la presentación.</p></div>
+  <div class="box decision"><div class="t">Decisión</div><p>Una elección de diseño o de arquitectura y el motivo.</p></div>
+  <div class="box mejora"><div class="t">Mejora propia</div><p>Algo que fuimos más allá de lo que mostraba la clase.</p></div>
+  <div class="box ojo"><div class="t">Ojo</div><p>Una diferencia entre un documento y el código, o un límite conocido.</p></div>
+  <div class="box recordar"><div class="t">Para recordar</div><p>El resumen para estudiar.</p></div>
+  <p>Los <b>laboratorios</b> son simulaciones que se pueden tocar. Copian las fórmulas del juego, así que sirven para ver con números lo que hace el código. Las palabras con <abbr data-g="master">subrayado punteado</abbr> tienen una definición al pasar el mouse o al enfocarlas con el teclado.</p>
+
+  <h3>Atajos</h3>
+  <div class="tablewrap"><table>
+    <thead><tr><th>Atajo</th><th>Qué hace</th></tr></thead>
+    <tbody>
+      <tr><td><kbd>Ctrl</kbd> + <kbd>K</kbd> o <kbd>/</kbd></td><td>Abre el buscador. Busca en todo el texto y en los 61 sistemas del mapa.</td></tr>
+      <tr><td><kbd>Esc</kbd></td><td>Cierra el buscador, la imagen ampliada o el índice en el celular.</td></tr>
+      <tr><td>Clic en una imagen</td><td>La amplía. Otro clic la cierra.</td></tr>
+      <tr><td>Botón de la luna</td><td>Cambia entre tema claro y oscuro (se recuerda en este navegador).</td></tr>
+      <tr><td>Botón de la impresora</td><td>Imprime o guarda en PDF. Cada capítulo empieza en una página nueva.</td></tr>
+    </tbody>
+  </table></div>
+
+  <h3>De la cursada a los capítulos</h3>
+  <p>Esta tabla sirve para estudiar por tema: cada clase de la materia y dónde aparece aplicada en Driftpaint.</p>
+  <div class="tablewrap"><table>
+    <thead><tr><th>Clase</th><th>Tema</th><th>Dónde lo usamos</th></tr></thead>
+    <tbody>
+      <tr><td>01 · Protocolos</td><td>TCP, UDP, paquetes, IP y puertos</td><td><a href="#fundamentos">Fundamentos aplicados</a>: qué mandamos confiable y qué no</td></tr>
+      <tr><td>02 · Topología</td><td>Cliente-servidor, P2P, híbrida</td><td><a href="#fundamentos">Fundamentos aplicados</a> y <a href="#arquitectura">Arquitectura en capas</a></td></tr>
+      <tr><td>03 · Estado de juego</td><td>Game state, PhotonView, IsMine, OnPhotonSerializeView, MasterClient</td><td><a href="#estado">Estado de juego</a> y <a href="#autos">Autos en red</a></td></tr>
+      <tr><td>04 · Rooms</td><td>Room options, TTL, propiedades, lista de salas, carga de escena</td><td><a href="#salas">Conexión, salas y lobby</a></td></tr>
+      <tr><td>05 · RPC</td><td>RPC, RaiseEvent, opciones de envío, Server Time</td><td><a href="#eventos">Eventos de red</a></td></tr>
+      <tr><td>06 · Master, Ownership y Disconnect</td><td>Autoridad, Creator, Owner, Controller, Room Objects, soft y hard disconnect</td><td><a href="#desconexiones">Autoridad y desconexiones</a></td></tr>
+      <tr><td>Player Controller</td><td>Capas de Reynolds, PID, máquina de estados</td><td><a href="#controller">Control del auto</a> (documento propio, no es una clase)</td></tr>
+      <tr><td>07 · Red y Lag</td><td>Latencia, RTT, jitter, simulador, trilema, interpolación, extrapolación, conciliación</td><td><a href="#autos">Autos en red</a>, <a href="#pintura">Pintura</a> y <a href="#lag">Mala red</a></td></tr>
+      <tr><td>08 · Sync 2</td><td>Quién llegó primero, largada sincronizada, nickname, custom package, delta</td><td><a href="#partida">Reloj y partida</a>, <a href="#combate">Combate</a> y <a href="#pintura">Pintura</a></td></tr>
+      <tr><td>09 · Serialización y APIs</td><td>XML, binario, JSON, encriptación, APIs REST</td><td><a href="#serializacion">Serialización y seguridad</a></td></tr>
+      <tr><td>10 · Live Ops</td><td>Remote Config, environments, claves</td><td><a href="#liveops">Live Ops</a></td></tr>
+    </tbody>
+  </table></div>
+</section>

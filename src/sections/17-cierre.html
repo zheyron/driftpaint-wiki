@@ -1,0 +1,56 @@
+<section class="chapter" id="cierre">
+  <p class="kicker">Cierre</p>
+  <h2 data-short="Repaso, glosario y fuentes">Repaso, glosario y fuentes</h2>
+
+  <h3>Preguntas para repasar</h3>
+  <ol>
+    <li>¿Por qué el cliente no le avisa al Master qué celdas pintó? ¿Con qué datos pinta el Master?</li>
+    <li>¿Para qué sirven las dos grillas de cada cliente? ¿Cuál suma puntos y cuál usa el boost?</li>
+    <li>¿Por qué el PaintDelta va confiable y el movimiento del auto no?</li>
+    <li>¿Cuántos bytes ocupa una celda en el PaintDelta y por qué alcanza un <code>ushort</code>?</li>
+    <li>¿Qué tres técnicas usa el PaintSnapshot para pesar menos de 4 KB de equipos?</li>
+    <li>¿Por qué los autos ajenos se dibujan 100 ms en el pasado? ¿Qué pasaría con 0 ms?</li>
+    <li>¿Qué diferencia hay entre interpolar y extrapolar, y cuándo pasa <code>CarNetworkSync</code> de una a otra?</li>
+    <li>¿Por qué ordenar por <code>SentServerTime</code> resuelve el jitter?</li>
+    <li>¿Cómo hace un cliente que recibe tarde un disparo para mostrar el proyectil en el mismo lugar que los demás?</li>
+    <li>¿Por qué el stun lo aplica el dueño del auto y no el Master?</li>
+    <li>¿Por qué los barriles son Room Objects?</li>
+    <li>¿Qué tiene que hacer el nuevo Master cuando se va el anterior? ¿Qué se pierde?</li>
+    <li>¿Qué recibe un jugador que vuelve después de un corte para ver el mapa al día?</li>
+    <li>¿Por qué <code>readyFor</code> guarda un token en vez de un booleano?</li>
+    <li>¿Por qué la configuración de Live Ops se copia en la sala?</li>
+    <li>¿En qué capa está cada clase: WeaponSystem, NetworkManager, PhotonManager, CarNetworkSync?</li>
+    <li>¿Por qué la textura del piso usa filtrado Point si después se ve redondeada?</li>
+  </ol>
+
+  <h3>Glosario</h3>
+  <div class="tablewrap"><table>
+    <thead><tr><th>Término</th><th>Significado</th></tr></thead>
+    <tbody id="glossaryTable"></tbody>
+  </table></div>
+  <script>
+    (function () {
+      var g = window.DP_GLOSSARY || {}, names = { master: "Master Client", dueno: "Dueño", mediator: "INetworkMediator", provider: "INetworkProvider", raiseevent: "RaiseEvent", rpc: "RPC", roomprop: "Room Property", playerprop: "Player Property", roomobject: "Room Object", playerttl: "PlayerTtl", servertime: "PhotonNetwork.Time", senttime: "SentServerTime", confiable: "Confiable / no confiable", jitter: "Jitter", rtt: "RTT", delta: "PaintDelta", snapshot: "PaintSnapshot", rle: "RLE", hermite: "Curva de Hermite", stencil: "Stencil", mpb: "MaterialPropertyBlock", serializationrate: "SendRate y SerializationRate", remoteconfig: "Unity Remote Config" };
+      var rows = Object.keys(g).map(function (k) { return [names[k] || k, g[k]]; }).sort(function (a, b) { return a[0].localeCompare(b[0]); });
+      document.getElementById("glossaryTable").innerHTML = rows.map(function (r) { return "<tr><td><b>" + r[0] + "</b></td><td>" + r[1] + "</td></tr>"; }).join("");
+    })();
+  </script>
+
+  <h3>Fuentes</h3>
+  <ul>
+    <li><b>Código del proyecto</b> en Unity, rama DV al 30/11/2026. Es la fuente de verdad.</li>
+    <li><b>GDD de Driftpaint</b>, secciones Sistemas, Networking y LiveOps.</li>
+    <li><b>Driftpaint - Mapa de sistemas de red</b> (planilla con 61 sistemas, 108 pasos de flujo, 13 mensajes, 23 propiedades y 35 scripts).</li>
+    <li><b>Production Roadmap</b> (tickets DP), <b>[TECHNICAL] Pintura y Terreno</b>, <b>Player Controller</b> y <b>Art Bible</b>.</li>
+    <li><b>Resúmenes de cursada</b> 01 a 07 y presentaciones de clase: Protocolos, Topología de Red, Estado de Juego, Rooms, RPCs, Master Client Ownership &amp; Disconnect, Red y Lag, Sync 2, Serialización y APIs, Live Ops.</li>
+    <li><b>Documentación de Photon PUN 2</b>: RPCs y RaiseEvent, sincronización y estado.</li>
+  </ul>
+  <div class="box ojo"><div class="t">Diferencias conocidas entre documentos y código</div><ul>
+    <li>FireRequest manda shotId, origen, velocidad inicial y fireTime (el GDD dice origen y dirección).</li>
+    <li>BarrelExplode no lleva barrelId: el barril se borra con Despawn.</li>
+    <li><code>readyFor</code> es un token, no un booleano.</li>
+    <li>La Player Property <code>lastPos</code> está definida pero ningún script la escribe: la pose para volver se guarda en la reserva local.</li>
+    <li>Los aros cuentan cualquier cruce por el medio (DP-130), no solo en el aire.</li>
+    <li>Photon Voice está en el GDD pero no hay código (DP-132).</li>
+  </ul></div>
+</section>

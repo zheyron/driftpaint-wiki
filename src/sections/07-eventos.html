@@ -1,0 +1,109 @@
+<section class="chapter" id="eventos">
+  <p class="kicker">Clase 05 · RPC y RaiseEvent</p>
+  <h2 data-short="Eventos de red">Eventos de red: por qué RaiseEvent y no RPC</h2>
+  <p class="lead">Driftpaint no usa ningún RPC. Toda la mensajería puntual va por <abbr data-g="raiseevent">RaiseEvent</abbr> con 12 códigos propios. Este capítulo explica la decisión y cómo se valida cada mensaje.</p>
+
+  <h3>RPC contra RaiseEvent</h3>
+  <div class="box teoria"><div class="t">En la materia · JenR-6 RPCs</div><p>Un <abbr data-g="rpc">RPC</abbr> ejecuta un método marcado con <code>[PunRPC]</code> en las instancias de una PhotonView; tiene que estar en un componente del mismo GameObject que la View. <b>RaiseEvent</b> no depende de ninguna PhotonView: es un código (byte), un contenido y opciones de envío (a quién, si se guarda en el servidor, si es confiable). Para recibirlo se implementa <code>IOnEventCallback.OnEvent</code>.</p></div>
+  <div class="vs">
+    <div class="clase"><h5>Con RPC habría hecho falta</h5><ul><li>Una PhotonView para el sistema de pintura, otra para el de disparos, otra para el de barriles.</li><li>Que esos sistemas vivan en el mismo GameObject que su View.</li><li>Que Gameplay conozca <code>[PunRPC]</code> y <code>RpcTarget</code>: Photon metido en las reglas del juego.</li></ul></div>
+    <div class="nuestro"><h5>Con RaiseEvent conseguimos</h5><ul><li>Mensajes que no pertenecen a ningún objeto: un disparo, un lote de pintura o un pedido de pickup no son “de” un GameObject.</li><li>Un solo punto de entrada (<code>NetworkManager.OnEventReceived</code>) donde se valida todo.</li><li>Gameplay sigue sin saber que existe Photon: llama a <code>RequestFire</code> y escucha <code>FireReceived</code>.</li></ul></div>
+  </div>
+  <div class="box decision"><div class="t">Decisión</div><p>Elegimos RaiseEvent porque nuestros mensajes son de sistemas, no de objetos, y porque encaja con la arquitectura en capas. La única sincronización ligada a un objeto, el movimiento del auto, va por <code>OnPhotonSerializeView</code> de su PhotonView.</p></div>
+
+  <h3>Los códigos</h3>
+  <p>Están centralizados en una clase estática, como recomendaba la clase (constantes únicas, nunca un número suelto en el código):</p>
+  <pre data-file="Assets/Scripts/Network/NetProtocol.cs" data-start="3" data-fn="NetEventCodes">
+    /// &lt;summary&gt;Códigos de los eventos de red. Todos se envían como confiables.&lt;/summary&gt;
+    public static class NetEventCodes
+    {
+        public const byte FireRequest = 1;
+        public const byte ProjectileImpact = 2;
+        public const byte DropBarrelRequest = 3;
+        public const byte BarrelExplode = 4;
+        public const byte PickupRequest = 5;
+        public const byte PickupResult = 6;
+        public const byte PaintDelta = 7;
+        public const byte PaintSnapshot = 8;
+        public const byte PaintSnapshotRequest = 9;
+        public const byte TeamChangeRequest = 10;
+        public const byte RingCharge = 11;
+        public const byte Chat = 20;
+    }</pre>
+  <div class="tablewrap"><table>
+    <thead><tr><th>#</th><th>Evento</th><th>Quién → a quién</th><th>Por qué así</th></tr></thead>
+    <tbody>
+      <tr><td>1</td><td>FireRequest</td><td>Tirador → los demás</td><td>Un mensaje por disparo con su hora. Nadie tiene que esperar al Master para ver el proyectil. <a href="#combate">Combate</a></td></tr>
+      <tr><td>2</td><td>ProjectileImpact</td><td>Master → los demás</td><td>El impacto lo decide uno solo, así todos ven la misma explosión.</td></tr>
+      <tr><td>3</td><td>DropBarrelRequest</td><td>Jugador → Master</td><td>El inventario lo controla el Master: el jugador pide, no crea.</td></tr>
+      <tr><td>4</td><td>BarrelExplode</td><td>Master → los demás</td><td>Mismo formato que el impacto, así lo procesa la misma función.</td></tr>
+      <tr><td>5</td><td>PickupRequest</td><td>Jugador → Master</td><td>Recurso disputado: el Master atiende en orden de llegada.</td></tr>
+      <tr><td>6</td><td>PickupResult</td><td>Master → todos o solo a quien pidió</td><td>El aceptado va a todos; el rechazo, solo al que pidió.</td></tr>
+      <tr><td>7</td><td>PaintDelta</td><td>Master → los demás</td><td>Lote de celdas cada 100 ms, con tipo serializado a mano. <a href="#pintura">Pintura</a></td></tr>
+      <tr><td>8</td><td>PaintSnapshot</td><td>Master → un jugador</td><td>La grilla completa solo para quien la pidió (<code>SendEventTo</code>).</td></tr>
+      <tr><td>9</td><td>PaintSnapshotRequest</td><td>Jugador → Master</td><td>Quien entra tarde o vuelve pide la grilla.</td></tr>
+      <tr><td>10</td><td>TeamChangeRequest</td><td>Jugador → Master</td><td>Los equipos los decide el Master para mantener el balance.</td></tr>
+      <tr><td>11</td><td>RingCharge</td><td>Master → los demás</td><td>Solo el sonido de la carga; el estado del aro está en la Room Property <code>rings</code>.</td></tr>
+      <tr><td>20</td><td>Chat</td><td>Jugador → los demás</td><td>Texto del lobby. Usa un código alejado para dejar lugar a eventos de juego.</td></tr>
+    </tbody>
+  </table></div>
+  <p>El payload real de cada uno, en el orden en que se escribe, está en la pestaña <b>Eventos de red</b> del <a href="#mapa">Mapa de sistemas</a>.</p>
+
+  <h3>Todos confiables, y por qué ninguno se guarda en el servidor</h3>
+  <p>Todos los eventos usan <code>SendOptions.SendReliable</code>: cada uno representa algo que pasa una sola vez. Ninguno usa caché del servidor (el equivalente a un RPC Buffered). La clase mostraba Buffered para que un jugador tardío reciba lo importante, pero un buffer de cientos de PaintDelta crecería toda la partida. En su lugar, lo que necesita quien entra tarde se guarda como estado actual: propiedades de la sala, y la grilla completa a pedido con <code>PaintSnapshot</code>.</p>
+
+  <h3>Validar al recibir</h3>
+  <p>Cualquier cliente puede mandar cualquier código. Por eso <code>OnEventReceived</code> revisa tres cosas antes de pasarle el mensaje al juego: que el payload tenga el tipo esperado, que el que lo atiende sea quien corresponde y que el que lo manda tenga derecho a mandarlo.</p>
+  <pre data-file="Assets/Scripts/Network/NetworkManager.cs" data-start="1175" data-fn="OnEventReceived" data-hl="1181,1186,1190,1194,1200">
+                case NetEventCodes.FireRequest:
+                    if (payload is object[] fire &amp;&amp; fire.Length &gt;= 4 &amp;&amp; fire[1] is Vector3 origin &amp;&amp; fire[2] is Vector3 velocity)
+                        FireReceived?.Invoke(new FireInfo(senderActorId, ToInt(fire[0], 0), origin, velocity, ToDouble(fire[3], ServerTime)));
+                    break;
+
+                case NetEventCodes.DropBarrelRequest:
+                    if (IsMaster &amp;&amp; payload is object[] drop &amp;&amp; drop.Length &gt;= 2 &amp;&amp; drop[0] is Vector3 dropPosition &amp;&amp; drop[1] is Vector3 dropDirection)
+                        BarrelDropRequested?.Invoke(senderActorId, dropPosition, dropDirection);
+                    break;
+
+                case NetEventCodes.TeamChangeRequest:
+                    if (IsMaster) HandleTeamChange(senderActorId);
+                    break;
+
+                case NetEventCodes.PickupRequest:
+                    if (IsMaster) PickupRequested?.Invoke(senderActorId, ToInt(payload, -1));
+                    break;
+
+                case NetEventCodes.PickupResult:
+                    if (IsFromMaster(senderActorId) &amp;&amp; payload is object[] pickup &amp;&amp; pickup.Length &gt;= 3)
+                        PickupResultReceived?.Invoke(new PickupResult(ToInt(pickup[0], -1), ToInt(pickup[1], -1), ToDouble(pickup[2], 0)));
+                    break;
+
+                // La grilla oficial solo la escribe el Master: se ignora lo que mande cualquier otro.
+                case NetEventCodes.PaintDelta:
+                    if (payload is PaintDelta delta &amp;&amp; IsFromMaster(senderActorId))
+                        PaintDeltaReceived?.Invoke(delta);</pre>
+  <div class="box mejora"><div class="t">Mejora propia</div><p>El mensaje del tirador nunca trae el resultado: trae lo que hizo (origen, velocidad, hora). El resultado (impacto, celdas, barriles) solo se acepta si viene del Master. Así un cliente modificado puede mandar un disparo falso, pero no puede inventar un impacto ni pintar el mapa.</p></div>
+
+  <h3>Server Time</h3>
+  <div class="box teoria"><div class="t">En la materia · JenR-6 y JenR-Sync2</div><p>La actividad del chat pedía mostrar el timestamp con el <b>Synchronized Server Time</b>. En Sync2 se vio que <code>PhotonNetwork.Time</code> da los segundos del reloj del servidor, igual para todos.</p></div>
+  <p>En Driftpaint el reloj del servidor es la base de todas las técnicas de tiempo: la hora de envío de cada estado del auto, el <code>fireTime</code> de los disparos, el <code>startTime</code> de la largada, la hora de caída de los barriles y el giro de los aros. Lo leemos por <code>INetworkProvider.ServerTime</code>, que además sigue contando si se corta la conexión:</p>
+  <pre data-file="Assets/Scripts/Transport/PhotonManager.cs" data-start="91" data-fn="ServerTime">
+        public double ServerTime
+        {
+            get
+            {
+                double local = Time.realtimeSinceStartupAsDouble;
+                if (PhotonNetwork.IsConnectedAndReady)
+                {
+                    double server = PhotonNetwork.Time;
+                    _serverClockOffset = server - local;
+                    _hasServerClockOffset = true;
+                    return server;
+                }
+                // Sin conexión, el reloj sigue desde la última hora conocida del servidor.
+                return _hasServerClockOffset ? local + _serverClockOffset : local;
+            }
+        }</pre>
+  <div class="box mejora"><div class="t">Mejora propia</div><p>Guardar la diferencia entre el reloj del servidor y el local hace que, durante un corte, el reloj de la partida no se congele ni salte: sigue avanzando con el reloj local, y al volver la conexión se vuelve a alinear.</p></div>
+  <div class="box recordar"><div class="t">Para recordar</div><p>RaiseEvent porque los mensajes son de sistemas y no de objetos. Todos confiables, ninguno guardado en el servidor. Los pedidos van al Master y los resultados solo valen si vienen del Master.</p></div>
+</section>

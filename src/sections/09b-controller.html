@@ -1,0 +1,215 @@
+<section class="chapter" id="controller">
+  <p class="kicker">Player Controller · Conducción, PID y estabilidad</p>
+  <h2 data-short="Control del auto">Control del auto: capas, PID y estabilidad</h2>
+  <p class="lead">Este capítulo cuenta cómo un apretón de W se convierte en fuerzas sobre el Rigidbody, cómo se logra el drift y cómo el auto salta una rampa y aterriza sin perder el control. Todo esto corre solo en la máquina del dueño: es la otra mitad de la decisión de <a href="#autos">client authority</a>.</p>
+  <dl class="ficha">
+    <div><div class="k">Dónde corre</div><div class="v">Solo en el auto local (IsMine). Los remotos son cinemáticos.</div></div>
+    <div><div class="k">Qué viaja por red</div><div class="v">Nada nuevo: el resultado (pose y velocidad) va por CarNetworkSync</div></div>
+    <div><div class="k">Scripts</div><div class="v">CarController, CarMovementInput, CarMotorLocomotion, PidController, CarStatusEffects, CarGroundSensor, CarStabilityController, VehicleStabilityFSM</div></div>
+    <div><div class="k">Documento fuente</div><div class="v">Player Controller (diseño) y Docs/Estabilidad/EstabilidadDelAuto.md (mediciones)</div></div>
+  </dl>
+
+  <h3>Requisitos que tiene que cumplir</h3>
+  <div class="tablewrap"><table>
+    <thead><tr><th>Requisito del GDD</th><th>Valor</th><th>Medido en el código final</th></tr></thead>
+    <tbody>
+      <tr><td>Velocidad máxima</td><td>120 km/h (33,3 m/s)</td><td>121,6 km/h</td></tr>
+      <tr><td>De 0 a 120 km/h</td><td>6 s, con cambios automáticos</td><td>5,80 s</td></tr>
+      <tr><td>Frenado hasta 0</td><td>2 s como máximo (≥ 16,7 m/s²)</td><td>1,88 s</td></tr>
+      <tr><td>Marcha atrás</td><td>40 km/h en 3 s</td><td>2,76 s</td></tr>
+      <tr><td>Boost sobre pintura propia</td><td>Acelera más, misma velocidad máxima</td><td>Multiplicador 1,5 de la aceleración</td></tr>
+      <tr><td>Stun / slow</td><td>2 s cada uno</td><td>Aplicados por <code>CarStatusEffects</code></td></tr>
+    </tbody>
+  </table></div>
+
+  <h3>Capas de Reynolds</h3>
+  <p>El control del auto sigue el modelo de capas de Reynolds (selección de acción, steering y locomoción) que ya habíamos usado en un proyecto anterior, Gingaten, extendido a seis capas. La regla es que todo lo que está debajo de <code>CarMovementInput</code> no sabe si maneja una persona o un bot.</p>
+  <div class="diagram"><svg viewBox="0 0 860 330" role="img" aria-label="Las seis capas del control del auto">
+    <defs><marker id="a5" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto"><path class="d-ar" d="M0 0 L10 5 L0 10z"/></marker></defs>
+    <rect class="d-box a" x="30" y="14" width="260" height="44" rx="10"/><text class="d-t b" x="160" y="34" text-anchor="middle">1. Selección de acción</text><text class="d-t s" x="160" y="50" text-anchor="middle">PlayerCarControls (Input System)</text>
+    <rect class="d-box" x="330" y="14" width="250" height="44" rx="10" style="stroke-dasharray:5 4"/><text class="d-t b" x="455" y="34" text-anchor="middle">Bot: CarBrain</text><text class="d-t s" x="455" y="50" text-anchor="middle">fuera del MVP</text>
+    <rect class="d-box" x="330" y="74" width="250" height="44" rx="10" style="stroke-dasharray:5 4"/><text class="d-t b" x="455" y="100" text-anchor="middle">2 y 3. Steering y evasión (bots)</text>
+    <rect class="d-box y" x="30" y="140" width="550" height="44" rx="10"/><text class="d-t b" x="305" y="160" text-anchor="middle">4. CarMovementInput · FrameInput (Throttle, Steer, Drift)</text><text class="d-t s" x="305" y="176" text-anchor="middle">entrega input vacío si la partida no está en Playing (largada con startTime)</text>
+    <rect class="d-box m" x="30" y="206" width="550" height="50" rx="10"/><text class="d-t b" x="305" y="228" text-anchor="middle">5. Locomoción · setpoints → estados → 3 PID → fuerzas</text><text class="d-t s" x="305" y="245" text-anchor="middle">CarMotorLocomotion + CarStatusEffects + CarStabilityController</text>
+    <rect class="d-box" x="30" y="276" width="550" height="40" rx="10"/><text class="d-t b" x="305" y="301" text-anchor="middle">6. Rigidbody (física de Unity)</text>
+    <rect class="d-box g" x="630" y="140" width="200" height="176" rx="12"/><text class="d-t b" x="730" y="166" text-anchor="middle">Datos por auto</text><text class="d-t s" x="730" y="188" text-anchor="middle">CarDataSO (ficha)</text><text class="d-t s" x="730" y="206" text-anchor="middle">+ car_stats de Live Ops</text><text class="d-t s" x="730" y="224" text-anchor="middle">copiado en cfg de la sala</text>
+    <path class="d-l" d="M160 58 V136" marker-end="url(#a5)"/><path class="d-l dash" d="M455 58 V70"/><path class="d-l dash" d="M455 118 V136" marker-end="url(#a5)"/>
+    <path class="d-l" d="M305 184 V202" marker-end="url(#a5)"/><path class="d-l" d="M305 256 V272" marker-end="url(#a5)"/><path class="d-l" d="M630 231 H584" marker-end="url(#a5)"/>
+  </svg></div>
+  <p>Disparo y barril van por otro lado (<code>CarAbilityInput</code>): marcan un pedido que consumen <code>WeaponSystem</code> y <code>BarrelSystem</code>, que hablan con la red. El auto nunca arma eventos de red.</p>
+
+  <h3>Un paso de física, en orden</h3>
+  <pre data-file="Assets/Scripts/Gameplay/Cars/CarController.cs" data-start="160" data-fn="Simulate (FixedUpdate)">
+        void Simulate(float dt)
+        {
+            using (SenseMarker.Auto()) _groundSensor.Sense(dt);
+            _statusEffects.Tick(dt);
+            using (StateMarker.Auto()) _stability.Evaluate(dt);
+
+            if (_stability.Frame.RequestRespawn)
+            {
+                RespawnStuck();
+                return;
+            }
+
+            using (AssistMarker.Auto()) _stability.ApplyAssistForces(dt);
+            using (DriveMarker.Auto()) _locomotion.Tick(_stability.Frame, dt);
+            TrackSafePose(dt);
+        }</pre>
+  <ol class="steps">
+    <li><b>Sensar:</b> <code>CarGroundSensor</code> hace un raycast por rueda, mira los contactos del casco y predice dónde va a caer. También consulta la grilla de pintura (para el boost).</li>
+    <li><b>Estados de juego:</b> <code>CarStatusEffects</code> descuenta stun, slow y turbo, y lleva el drift.</li>
+    <li><b>Estado físico:</b> <code>CarStabilityController</code> pasa la lectura por la máquina de estados y arma un <code>StabilityFrame</code>: qué fuerzas están permitidas y cuánto manejo hay.</li>
+    <li><b>Asistencias:</b> suspensión, adherencia, orientación en el aire, antivuelco. Se aplican una sola vez.</li>
+    <li><b>Locomoción:</b> los tres PID convierten el input en fuerzas, mezclados según el permiso de manejo.</li>
+  </ol>
+
+  <h3>Setpoints: el feeling se define acá</h3>
+  <p>Un <b>setpoint</b> es el valor que el PID intenta alcanzar. El feeling del auto (aceleración, frenado, giro) se define en cómo se mueve el setpoint; el PID solo se encarga de alcanzarlo con la física real (masa, rozamiento, pendientes, choques).</p>
+  <pre data-file="Assets/Scripts/Gameplay/Cars/Locomotion/CarMotorLocomotion.cs" data-start="119" data-nolines data-fn="UpdateSetpoints (resumido)">
+        void UpdateSetpoints(float forwardSpeed, float dt)
+        {
+            FrameInput input = _movementInput != null ? _movementInput.CurrentInput : default;
+            bool canAccelerate = _statusEffects == null || _statusEffects.CanAccelerate;
+            float throttle = canAccelerate ? input.Throttle : Mathf.Min(input.Throttle, 0f);
+            // ...
+            else if (throttle &gt; 0f)
+            {
+                goal = throttle * _stats.MaxSpeed;
+                rate = _stats.AccelerationAt(forwardSpeed) * accelMultiplier;
+            }
+            else if (throttle &lt; 0f &amp;&amp; _targetSpeed &gt; 0f)
+            {
+                // S yendo hacia adelante: primero frena.
+                goal = 0f;
+                rate = _stats.BrakeDeceleration;
+            }
+            // ... marcha atrás y rodar sin acelerar
+            _targetSpeed = Mathf.MoveTowards(_targetSpeed, goal, rate * dt);
+            if (_statusEffects != null)
+                _targetSpeed = _statusEffects.ApplyToSpeed(_targetSpeed, dt);
+            _targetSpeed = Mathf.Clamp(_targetSpeed, forwardSpeed - _stats.SetpointLead, forwardSpeed + _stats.SetpointLead);
+
+            // En marcha atrás se invierte el giro.
+            float gear = forwardSpeed &gt;= 0f ? 1f : -1f;
+            float yawMultiplier = _statusEffects != null ? _statusEffects.YawMultiplier : 1f;
+            _targetYawRate = input.Steer * _stats.MaxYawRate * yawMultiplier
+                             * _stats.TurnBySpeed(Mathf.Abs(forwardSpeed)) * gear;
+        }</pre>
+  <ul>
+    <li><b>Cambios automáticos:</b> la curva <code>AccelerationBySpeed</code> acelera más a baja velocidad y menos cerca de 120 km/h.</li>
+    <li><b>Frenar y después marcha atrás</b> se decide con la velocidad pedida, no con la medida: así, manteniendo S, el auto pasa solo de frenar a ir para atrás sin tener que soltar la tecla.</li>
+    <li><b>Giro como en Rocket League:</b> <code>TurnBySpeed</code> vale 0 con el auto quieto y crece con la velocidad.</li>
+    <li><b>Choques:</b> el setpoint no se puede alejar más de 3 m/s de la velocidad real (<code>SetpointLead</code>). Si el auto choca una pared, el objetivo baja con él y no sale disparado al despegarse.</li>
+  </ul>
+
+  <h3>Estados de juego que modifican el manejo</h3>
+  <div class="tablewrap"><table>
+    <thead><tr><th>Efecto</th><th>Se activa con</th><th>Qué cambia</th><th>Duración</th></tr></thead>
+    <tbody>
+      <tr><td>Boost</td><td>Pintura propia debajo (grilla que se ve)</td><td>Aceleración × 1,5; la velocidad máxima no cambia</td><td>Mientras esté sobre pintura propia</td></tr>
+      <tr><td>Stun</td><td>Impacto directo anunciado por el Master</td><td>No acelera ni pinta; la velocidad cae fuerte. Corta el drift y su carga</td><td>2 s</td></tr>
+      <tr><td>Slow</td><td>Zona de un impacto o de un barril</td><td>Aceleración negativa (no es frenado); sigue pintando</td><td>2 s</td></tr>
+      <tr><td>Drift</td><td>Mantener Shift/RB girando a más de 40 km/h, sin stun</td><td>Agarre × 0,3 y giro × 1,5; pierde 3 m/s² y acumula carga</td><td>Mientras se mantenga</td></tr>
+      <tr><td>Turbo de drift</td><td>Soltar el drift con carga</td><td>Aceleración × 2</td><td>0,5 s (más de 0,5 s de drift) o 1 s (más de 1,5 s)</td></tr>
+    </tbody>
+  </table></div>
+  <p>Los efectos los aplica el dueño, porque es el dueño de su física: el Master solo avisa a quién le pegó (ver <a href="#combate">Combate</a>). Al empezar y terminar un stun se resetea el PID de velocidad, para que la integral acumulada no empuje el auto de golpe.</p>
+
+  <h3>Los tres PID</h3>
+  <p>Un PID corrige un error (lo pedido menos lo medido) con tres términos: <b>P</b> responde al error actual, <b>I</b> al error acumulado (compensa rozamiento y pendientes) y <b>D</b> a qué tan rápido cambia (amortigua el bamboleo). <code>u = Kp·e + Ki·∫e + Kd·de/dt</code>.</p>
+  <div class="tablewrap"><table>
+    <thead><tr><th>PID</th><th>Setpoint</th><th>Medición</th><th>Tipo y valores por defecto</th></tr></thead>
+    <tbody>
+      <tr><td>Velocidad</td><td>Velocidad pedida (m/s)</td><td>Velocidad hacia adelante</td><td>PI: Kp 8, Ki 2, salida ≤ 40 m/s²</td></tr>
+      <tr><td>Yaw rate (giro)</td><td>Giro pedido (rad/s)</td><td>Velocidad angular en el eje del piso</td><td>PD: Kp 14, Kd 0,4, salida ≤ 45 rad/s²</td></tr>
+      <tr><td>Agarre lateral</td><td>0 (no deslizar de costado)</td><td>Velocidad lateral</td><td>P: Kp 12, limitado por MaxGrip (30 m/s²)</td></tr>
+    </tbody>
+  </table></div>
+  <div class="box decision"><div class="t">Decisión · el drift sale del límite de agarre</div><p>No hay un “modo drift” aparte. El PID de agarre intenta frenar el deslizamiento lateral, pero su salida se recorta en <code>MaxGrip</code>. En el drift, <code>MaxGrip</code> baja al 30 %: el PID pide más fuerza de la que puede dar y la cola se abre. Es el mismo auto, con menos agarre.</p></div>
+  <pre data-file="Assets/Scripts/Gameplay/Cars/Control/PidController.cs" data-fn="Evaluate (derivada sobre la medición)" data-nolines>
+        public float Evaluate(float setpoint, float measurement, float deltaTime, bool integrate = true)
+        {
+            float error = setpoint - measurement;
+            if (deltaTime &lt;= 0f)
+                return Mathf.Clamp(error * _proportional, -_outputLimit, _outputLimit);
+
+            float integralState = _integralState;
+            if (integrate) _integralState = Mathf.Clamp(_integralState + error * deltaTime, -_integralLimit, _integralLimit);
+            float derivative = _hasPreviousMeasurement
+                ? -(measurement - _previousMeasurement) / deltaTime
+                : 0f;
+            _previousMeasurement = measurement;
+            _hasPreviousMeasurement = true;
+
+            float output = error * _proportional + _integralState * _integral + derivative * _derivative;
+            float limited = Mathf.Clamp(output, -_outputLimit, _outputLimit);
+            // Saturado y con el error empujando hacia el mismo lado: se descarta lo acumulado en este paso.
+            if (limited != output &amp;&amp; error * output &gt; 0f) _integralState = integralState;
+            return limited;
+        }</pre>
+  <ul>
+    <li><b>Derivada sobre la medición:</b> si el jugador pasa de A a D de golpe, el setpoint salta y la derivada del error daría un pico enorme (<i>derivative kick</i>). Derivando la medición se obtiene la misma amortiguación sin el pico.</li>
+    <li><b>Anti-windup:</b> la integral está limitada, no acumula mientras el manejo vuelve de a poco después de un salto, y si la salida está saturada se descarta lo acumulado en ese paso.</li>
+    <li><b>Reset al perder apoyo y al volver:</b> en el aire los PID se apagan; al aterrizar arrancan desde la velocidad medida (<code>ResetFromMeasurement</code>), sin tirones por lo que se pidió en el aire.</li>
+  </ul>
+  <div class="lab" data-lab="pid"><header><span class="tag">LAB 11</span><h4>Tunear un PID</h4></header><div class="body">
+    <p class="goal">Una versión simplificada del auto: rozamiento, arrastre del aire y el PID de velocidad (o el de giro). Movés las ganancias y ves si cumple las metas del GDD. “Valores del juego” vuelve a los de <code>CarDataSO</code>.</p>
+    <div class="ask"><b>Probá</b>1) Velocidad con Ki en 0: no llega del todo a 120 km/h, porque el rozamiento se come una parte; la I lo compensa. 2) Giro con Kd en 0: se pasa y oscila; con Kd 0,4 se asienta. 3) Giro con la derivada sobre el error: mirá el pico de salida en el instante en que se pasa de A a D.</div>
+  </div></div>
+
+  <h3>Saltos y aterrizajes: la máquina de estados</h3>
+  <p>El objetivo de diseño era que saltar una rampa sea parte del recorrido: que el auto conserve la sensación de vértigo en el aire, pero que al caer se acomode, absorba el golpe y siga andando sin esperar a que lo reubiquen. Para eso hay una FSM con seis estados excluyentes, y es la única que decide qué fuerzas están habilitadas en cada paso físico.</p>
+  <div class="diagram"><svg viewBox="0 0 900 230" role="img" aria-label="Estados físicos del auto">
+    <defs><marker id="a6" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto"><path class="d-ar" d="M0 0 L10 5 L0 10z"/></marker></defs>
+    <rect class="d-box a" x="20" y="80" width="120" height="56" rx="28"/><text class="d-t b" x="80" y="104" text-anchor="middle">Grounded</text><text class="d-t s" x="80" y="121" text-anchor="middle">manejo completo</text>
+    <rect class="d-box" x="175" y="20" width="120" height="50" rx="25"/><text class="d-t b" x="235" y="42" text-anchor="middle">Takeoff</text><text class="d-t s" x="235" y="58" text-anchor="middle">despega</text>
+    <rect class="d-box" x="330" y="20" width="120" height="50" rx="25"/><text class="d-t b" x="390" y="42" text-anchor="middle">Airborne</text><text class="d-t s" x="390" y="58" text-anchor="middle">solo orientación</text>
+    <rect class="d-box y" x="485" y="20" width="130" height="50" rx="25"/><text class="d-t b" x="550" y="42" text-anchor="middle">PreLanding</text><text class="d-t s" x="550" y="58" text-anchor="middle">se alinea al piso</text>
+    <rect class="d-box m" x="650" y="80" width="130" height="56" rx="28"/><text class="d-t b" x="715" y="104" text-anchor="middle">Landing</text><text class="d-t s" x="715" y="121" text-anchor="middle">absorbe y vuelve</text>
+    <rect class="d-box b" x="650" y="166" width="130" height="50" rx="25"/><text class="d-t b" x="715" y="188" text-anchor="middle">SelfRecovery</text><text class="d-t s" x="715" y="204" text-anchor="middle">se endereza</text>
+    <path class="d-l" d="M120 82 L180 60" marker-end="url(#a6)"/><path class="d-l" d="M295 45 H326" marker-end="url(#a6)"/><path class="d-l" d="M450 45 H481" marker-end="url(#a6)"/>
+    <path class="d-l" d="M600 66 L660 88" marker-end="url(#a6)"/><path class="d-l" d="M650 120 H144" marker-end="url(#a6)"/><text class="d-t s" x="320" y="114">apoyo confirmado y mezcla completa</text>
+    <path class="d-l" d="M715 136 V162" marker-end="url(#a6)"/><text class="d-t s" x="722" y="154">dado vuelta</text>
+    <path class="d-l dash" d="M440 70 Q560 120 646 104" marker-end="url(#a6)"/><text class="d-t s" x="470" y="100">contacto directo</text>
+  </svg></div>
+  <ul>
+    <li><b>Grounded:</b> apoyo estable. Funcionan los tres PID, la suspensión y la adherencia.</li>
+    <li><b>Takeoff y Airborne:</b> se cortan motor, giro y agarre; queda un PD de orientación en el aire. Se aplica una gravedad extra de vuelo (10 m/s²) para que el alcance de las rampas no se salga de los aros y de la arena.</li>
+    <li><b>PreLanding:</b> mientras cae, si ya se sabe dónde va a tocar, alinea el auto con la normal de ese piso.</li>
+    <li><b>Landing:</b> desde el primer contacto real, una sola ventana de absorción y adherencia. Los PID vuelven de a poco (<code>DriveBlend</code>) recién con el apoyo confirmado.</li>
+    <li><b>SelfRecovery:</b> si queda dado vuelta 1,5 s, un torque limitado o un impulso de Auto Flip lo endereza. Si en 1 s no alcanza, o no hay espacio, titila y se reubica en la última posición segura.</li>
+  </ul>
+  <div class="box mejora"><div class="t">Mejora propia · medida con tests</div><p>La estabilidad se validó con tests automáticos de PlayMode: 90 aterrizajes por corrida (18 casos por 5 autos) y saltos en las escenas reales. Resultados antes y después:</p>
+    <div class="tablewrap"><table>
+      <thead><tr><th>Métrica</th><th>Meta</th><th>Antes</th><th>Ahora</th></tr></thead>
+      <tbody>
+        <tr><td>Casos fuera de meta (50 Hz)</td><td>0</td><td>60 de 90</td><td>0 de 90</td></tr>
+        <tr><td>Rebote máximo</td><td>0,15 m</td><td>7,23 m</td><td>0,008 m</td></tr>
+        <tr><td>Velocidad conservada al aterrizar (mínimo)</td><td>90 %</td><td>84 %</td><td>97,3 %</td></tr>
+        <tr><td>Tiempo hasta volver a manejar (máximo)</td><td>0,300 s</td><td>2,44 s (y 16 casos nunca)</td><td>0,180 s</td></tr>
+        <tr><td>Autos que terminan derechos (escena Match_DriftArena)</td><td>todos</td><td>30 de 60</td><td>60 de 60</td></tr>
+      </tbody>
+    </table></div>
+    <p>Los saltos que antes cruzaban un aro lo siguen cruzando, y el costo es de unos 7,8 µs por paso y por auto, sin asignaciones de memoria.</p></div>
+
+  <h3>Cómo se conecta con la red</h3>
+  <div class="tablewrap"><table>
+    <thead><tr><th>Pieza</th><th>Auto local (IsMine)</th><th>El mismo auto en otro cliente</th></tr></thead>
+    <tbody>
+      <tr><td>Input</td><td>Activo</td><td>Desactivado</td></tr>
+      <tr><td>Locomoción, PID y estabilidad</td><td>Activos en FixedUpdate</td><td>Desactivados</td></tr>
+      <tr><td>Rigidbody</td><td>Dinámico</td><td>Cinemático, lo mueve CarNetworkSync</td></tr>
+      <tr><td>Ruedas, escape, marcas</td><td>Con el estado real</td><td>Con la velocidad y el giro sincronizados</td></tr>
+      <tr><td>Stun y slow</td><td>Los aplica al recibir el impacto</td><td>Se ven por la posición sincronizada</td></tr>
+    </tbody>
+  </table></div>
+  <ul>
+    <li><b>Largada:</b> <code>CarMovementInput</code> entrega input vacío hasta que la partida pasa a Playing con el reloj del servidor, así nadie sale antes de la cuenta.</li>
+    <li><b>Reubicar:</b> es un teletransporte del dueño. Pone la velocidad en 0, resetea los PID y el estado de estabilidad, y suma el contador de teletransportes que hace que los remotos salten en vez de interpolar.</li>
+    <li><b>Reconexión y migración de Master:</b> no afectan al auto, porque su dueño es la autoridad de su movimiento.</li>
+    <li><b>Live Ops:</b> <code>car_stats</code> puede pisar aceleración, frenado, giro y cualquier parámetro de estabilidad por auto, validados campo por campo. Con los cinco autos y todos los campos, la Room Property <code>cfg</code> pesa unos 8,8 KB (el máximo de un string en PUN es 32.767 bytes).</li>
+  </ul>
+  <div class="box ojo"><div class="t">Ojo · lo que no se midió</div><p>Las mediciones de estabilidad se hicieron en el Editor con un solo cliente. No se midió con dos clientes de Photon, con el simulador de lag ni en una build. Los bots (capas 2 y 3) están diseñados pero fuera del MVP.</p></div>
+  <div class="box recordar"><div class="t">Para recordar</div><p>Input → setpoints (feeling) → estados (boost, stun, drift) → tres PID (velocidad PI, giro PD, agarre P limitado) → fuerzas. El drift es menos agarre, no otro modo. Una FSM de seis estados decide qué fuerzas valen en cada momento del salto. Todo corre solo en el dueño.</p></div>
+</section>
